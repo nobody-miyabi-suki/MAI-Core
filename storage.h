@@ -6,14 +6,9 @@
 #include <SD.h>
 #include <SPI.h>
 
-// =====================================================
-// SD PINS
-// =====================================================
+#include "config.h"
 
-#define SD_CS   14
-#define SD_SCK  25
-#define SD_MISO 27
-#define SD_MOSI 26
+// SD pins are defined in config.h
 
 
 class Storage

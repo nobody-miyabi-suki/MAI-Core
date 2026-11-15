@@ -17,7 +17,9 @@ private:
         GIF_MENU,
         CLOCK_SCREEN,
         WAIT_SCREEN,
-        MEDIA_SCREEN
+        MEDIA_SCREEN,
+        AUDIO_MENU,
+        AUDIO_SCREEN
     };
     MenuState state;
     MenuState previousMenuState;   // برای برگشت به منوی قبلی
@@ -45,10 +47,15 @@ private:
     void handleButton();
 
     void scanDirectory(const char* folder, bool isGIF);
+    void scanAudio(const char* folder);
+    int  rotationStep();
     void drawMainMenu();
     void drawFileMenu();
     void openImages();
     void openGIFs();
+    void openAudio();
+    void drawAudioScreen();
+    void updateAudioScreen();
     void showSelected();
 
     void drawClock();

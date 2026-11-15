@@ -3,6 +3,7 @@
 #include "system.h"
 #include "mai_network.h"
 #include "media.h"
+#include "audio.h"
 #include "storage.h"
 #include <SD.h>
 
@@ -69,6 +70,8 @@ void MaiAPI::appendFilesRecursive(String& json, bool& first, const char* folder)
             if (cleanName.endsWith(".bin")) type = "gif";
         } else if (name.startsWith("/media/images/")) {
             if (cleanName.endsWith(".bin")) type = "image";
+        } else if (name.startsWith(AUDIO_FOLDER "/")) {
+            if (cleanName.endsWith(".wav")) type = "audio";
         } else if (cleanName.endsWith(".html")) type = "html";
         else if (cleanName.endsWith(".css")) type = "css";
         else if (cleanName.endsWith(".js")) type = "javascript";
@@ -128,6 +131,63 @@ void MaiAPI::begin()
             request->send(result ? 200 : 500, "application/json",
                          result ? "{\"status\":\"image displayed\"}" : "{\"error\":\"image failed\"}");
         }
+    });
+
+    // =================================================
+    // AUDIO (requests are handled in loop(), not in this task)
+    // =================================================
+    server.on("/api/audio/play", HTTP_GET, [](AsyncWebServerRequest* request) {
+        if (!request->hasParam("file")) {
+            request->send(400, "application/json", "{\"error\":\"missing file\"}");
+            return;
+        }
+        String file = request->getParam("file")->value();
+        file.trim();
+        if (file.indexOf("..") >= 0) {
+            request->send(403, "application/json", "{\"error\":\"forbidden\"}");
+            return;
+        }
+        String prefix = String(AUDIO_FOLDER) + "/";
+        if (!file.startsWith(prefix) || !file.endsWith(".wav")) {
+            request->send(400, "application/json", "{\"error\":\"unsupported path\"}");
+            return;
+        }
+        if (!storage.exists(file.c_str())) {
+            request->send(404, "application/json", "{\"error\":\"file not found\"}");
+            return;
+        }
+        audio.requestPlay(file.c_str());
+        request->send(200, "application/json", "{\"status\":\"audio requested\"}");
+    });
+
+    server.on("/api/audio/stop", HTTP_GET, [](AsyncWebServerRequest* request) {
+        audio.requestStop();
+        request->send(200, "application/json", "{\"status\":\"audio stop requested\"}");
+    });
+
+    server.on("/api/audio/volume", HTTP_GET, [](AsyncWebServerRequest* request) {
+        if (!request->hasParam("value")) {
+            request->send(400, "application/json", "{\"error\":\"missing value\"}");
+            return;
+        }
+        int v = request->getParam("value")->value().toInt();
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+        audio.setVolume((uint8_t)v);
+        request->send(200, "application/json", "{\"volume\":" + String(v) + "}");
+    });
+
+    server.on("/api/audio/status", HTTP_GET, [](AsyncWebServerRequest* request) {
+        bool playing = audio.isPlaying();
+        String json = "{";
+        json += "\"playing\":" + String(playing ? "true" : "false") + ",";
+        json += "\"file\":\"" + String(playing ? audio.currentName() : "") + "\",";
+        json += "\"volume\":" + String(audio.volume()) + ",";
+        json += "\"progress\":" + String(audio.progress()) + ",";
+        json += "\"rate\":" + String(audio.sampleRate()) + ",";
+        json += "\"underruns\":" + String(audio.underruns());
+        json += "}";
+        request->send(200, "application/json", json);
     });
 
     server.on("/api/system", HTTP_GET, [](AsyncWebServerRequest* request) {

@@ -135,6 +135,55 @@ The first version of MAI Core established the foundation of the entire project.
 
 ---
 
+## V2.5 — Audio
+
+V2.5 adds mono audio playback from the SD card through the ESP32's built-in
+DAC. To free GPIO25 for the DAC, the shared SPI clock (TFT + SD) moved to GPIO18.
+
+### Pin changes
+
+| Signal                  | Old GPIO | New GPIO |
+| ----------------------- | -------- | -------- |
+| SPI SCK (TFT + SD)      | 25       | **18**   |
+| SPI MISO                | 27       | 27       |
+| SPI MOSI                | 26       | 26       |
+| SD CS                   | 14       | 14       |
+| TFT CS                  | 13       | 13       |
+| Audio DAC (mono)        | —        | **25**   |
+
+Only one physical SPI wire moves: GPIO25 → GPIO18. Pins are defined once, in `config.h`.
+
+### Audio wiring
+
+```text
+ESP32 GPIO25 ──► ZX-104 L (input)
+ESP32 GND    ──► ZX-104 G (input ground)
+ESP32 5V/VIN ──► ZX-104 power +      (check your board's supply range)
+ESP32 GND    ──► ZX-104 power −
+ZX-104 L+ / L− ─► speaker            (never connect L− to ESP32 GND)
+```
+
+Leave the R input unused and keep the amp volume low for a small speaker.
+
+### Audio files
+
+Put WAV files in `/media/audio` on the SD card (PCM, 8/16-bit, mono/stereo;
+8-bit mono 16 kHz is the smallest and cleanest). The menu entry **AUDIO** lists
+them; turning the encoder changes the volume while a track plays, SW stops it.
+
+### Audio API
+
+| Endpoint                          | Description                      |
+| --------------------------------- | -------------------------------- |
+| `/api/audio/play?file=/media/audio/x.wav` | Start a track            |
+| `/api/audio/stop`                 | Stop playback                    |
+| `/api/audio/volume?value=0..100`  | Set volume                       |
+| `/api/audio/status`               | Playing state, volume, progress  |
+
+`/api/files` also lists WAV files in `/media/audio` with type `audio`.
+
+---
+
 ## Project Evolution
 
 MAI Core has evolved through several major versions:
@@ -167,6 +216,15 @@ v2.3
       │
       ▼
 v2.4
+ └── Superseded by v2.5
+      │
+      ▼
+v2.5
+ ├── SPI clock moved to GPIO18
+ ├── Audio module (GPIO25 DAC)
+ ├── WAV playback from SD
+ ├── Audio menu + screen
+ ├── Audio web API
  └── Beta / Development
 ```
 
@@ -179,7 +237,8 @@ v2.4
 | **v2.1** | Stable                 |
 | **v2.2** | Stable                 |
 | **v2.3** | **Latest Stable**      |
-| **v2.4** | **Beta / Development** |
+| **v2.4** | Superseded by v2.5     |
+| **v2.5** | **Beta / Development** |
 
 ---
 
@@ -188,7 +247,7 @@ v2.4
 ```text
 MAI-Core/
 │
-├── Mai-Core.ino
+├── Mai-Core-V2.5.ino
 ├── README.md
 ├── .gitignore
 │
@@ -261,7 +320,9 @@ v2.2
   ↓
 v2.3 Stable
   ↓
-v2.4 Beta
+v2.4
+  ↓
+v2.5 Beta
 ```
 
 ---
@@ -290,7 +351,7 @@ https://github.com/nobody-miyabi-suki/MAI-Core
 
 **Latest Stable:** `v2.3`
 
-**Current Beta:** `v2.4`
+**Current Beta:** `v2.5`
 
 ---
 

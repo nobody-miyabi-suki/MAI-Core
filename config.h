@@ -6,7 +6,7 @@
 // =====================
 
 #define MAI_NAME    "MAI Core"
-#define MAI_VERSION "2.0"
+#define MAI_VERSION "2.5"
 
 
 // =====================
@@ -26,9 +26,19 @@
 // =====================
 
 #define SD_CS   14
-#define SD_SCK  25
+#define SD_SCK  18
 #define SD_MISO 27
 #define SD_MOSI 26
+
+
+// =====================
+// AUDIO (mono, ESP32 DAC1)
+// =====================
+
+#define AUDIO_DAC_PIN 25          // DAC1, mono output to the amp "L" input
+
+#define AUDIO_VOLUME_DEFAULT 40   // 0..100
+#define AUDIO_FAST_DAC 1          // 1 = register write in the timer ISR (GPIO25 only)
 
   
 // =====================
@@ -61,6 +71,7 @@
 
 #define IMAGE_FOLDER "/media/images"
 #define GIF_FOLDER   "/media/gifs"
+#define AUDIO_FOLDER "/media/audio"
 
 
 #endif

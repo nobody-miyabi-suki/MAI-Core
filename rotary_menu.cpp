@@ -6,6 +6,7 @@
 #include "display.h"
 #include "storage.h"
 #include "media.h"
+#include "audio.h"
 
 RotaryMenu rotaryMenu;
 
@@ -22,6 +23,10 @@ RotaryMenu rotaryMenu;
 #define UI_RED         0xF800
 #define UI_DARK_RED    0x7800
 #define UI_SOFT_RED    0xE104
+
+// audio screen: last values drawn (to redraw only what changed)
+static int audioShownProgress = -1;
+static int audioShownVolume   = -1;
 
 // ---------- constructor ----------
 RotaryMenu::RotaryMenu()
@@ -81,6 +86,33 @@ void RotaryMenu::update()
         return;
     }
 
+    if (state == AUDIO_SCREEN) {
+        int step = rotationStep();
+        if (step != 0) {
+            int v = (int)audio.volume() + step * 5;
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            audio.setVolume((uint8_t)v);
+        }
+
+        bool stopped = buttonPressed();
+        if (stopped) {
+            audio.stop();
+            delay(150);
+        }
+
+        // button pressed, or the track finished by itself
+        if (stopped || !audio.isPlaying()) {
+            state = AUDIO_MENU;
+            selected = previousSelected;
+            drawFileMenu();
+            return;
+        }
+
+        updateAudioScreen();
+        return;
+    }
+
     if (state == CLOCK_SCREEN) {
         drawClock();
         if (buttonPressed()) {
@@ -124,7 +156,7 @@ bool RotaryMenu::buttonPressed()
 void RotaryMenu::handleRotation()
 {
     uint8_t maxItems = 0;
-    if (state == MAIN_MENU) maxItems = 4;
+    if (state == MAIN_MENU) maxItems = 5;
     else maxItems = itemCount + 1;   // +1 برای BACK
 
     if (maxItems == 0) return;
@@ -158,8 +190,9 @@ void RotaryMenu::handleButton()
         switch (selected) {
             case 0: openImages(); break;
             case 1: openGIFs();  break;
-            case 2: state = CLOCK_SCREEN; selected = 0; drawClock(); break;
-            case 3: state = WAIT_SCREEN; selected = 0; drawWait(); break;
+            case 2: openAudio(); break;
+            case 3: state = CLOCK_SCREEN; selected = 0; drawClock(); break;
+            case 4: state = WAIT_SCREEN; selected = 0; drawWait(); break;
         }
         return;
     }
@@ -174,6 +207,21 @@ void RotaryMenu::handleButton()
             previousMenuState = state;
             previousSelected  = selected;
             showSelected();
+        }
+        return;
+    }
+
+    if (state == AUDIO_MENU) {
+        if (selected == itemCount) { // BACK
+            state = MAIN_MENU;
+            selected = 0;
+            drawMainMenu();
+        } else {
+            previousSelected = selected;
+            if (audio.play(itemPaths[selected])) {
+                state = AUDIO_SCREEN;
+                drawAudioScreen();
+            }
         }
     }
 }
@@ -207,6 +255,53 @@ void RotaryMenu::scanDirectory(const char* folder, bool isGIF)
     dir.close();
 }
 
+// Returns +1 / -1 for one encoder detent, 0 for no movement.
+int RotaryMenu::rotationStep()
+{
+    int step = 0;
+    int clk = digitalRead(ROTARY_CLK);
+
+    if (clk != lastCLK && clk == HIGH) {
+        unsigned long now = millis();
+        if (now - lastRotateTime > ROTATE_DEBOUNCE) {
+            int dt = digitalRead(ROTARY_DT);
+            step = (dt != clk) ? 1 : -1;
+            lastRotateTime = now;
+        }
+    }
+
+    lastCLK = clk;
+    return step;
+}
+
+void RotaryMenu::scanAudio(const char* folder)
+{
+    if (itemCount >= MAX_ITEMS) return;
+    File dir = SD.open(folder);
+    if (!dir) return;
+    if (!dir.isDirectory()) { dir.close(); return; }
+
+    File file = dir.openNextFile();
+    while (file && itemCount < MAX_ITEMS) {
+        if (!file.isDirectory()) {
+            const char* fullName = file.name();
+            const char* slash = strrchr(fullName, '/');
+            const char* filename = slash ? slash + 1 : fullName;
+            size_t len = strlen(filename);
+            if (filename[0] != '.' && len >= 4 && strcasecmp(filename + len - 4, ".wav") == 0) {
+                strncpy(itemNames[itemCount], filename, NAME_LEN - 1);
+                itemNames[itemCount][NAME_LEN - 1] = '\0';
+                snprintf(itemPaths[itemCount], PATH_LEN, "%s/%s", folder, filename);
+                itemIsGIF[itemCount] = false;
+                itemCount++;
+            }
+        }
+        file.close();
+        file = dir.openNextFile();
+    }
+    dir.close();
+}
+
 void RotaryMenu::openImages() {
     state = IMAGE_MENU; selected = 0; itemCount = 0;
     scanDirectory(IMAGE_FOLDER, false);
@@ -218,6 +313,12 @@ void RotaryMenu::openGIFs() {
     drawFileMenu();
 }
 
+void RotaryMenu::openAudio() {
+    state = AUDIO_MENU; selected = 0; itemCount = 0;
+    scanAudio(AUDIO_FOLDER);
+    drawFileMenu();
+}
+
 void RotaryMenu::drawMainMenu() {
     display.fill(UI_BLACK);
     display.drawLine(5,3,122,3,UI_PINK);
@@ -225,13 +326,13 @@ void RotaryMenu::drawMainMenu() {
     display.drawText("MAI CORE", 32,8,2);
     display.drawLine(5,27,122,27,UI_RED);
 
-    const char* names[4] = {"IMAGES", "GIFS", "CLOCK", "WAIT"};
-    const char* icons[4] = {"<3", "*", "o", "~"};
-    for (uint8_t i = 0; i < 4; i++) {
-        int y = 39 + i * 23;
+    const char* names[5] = {"IMAGES", "GIFS", "AUDIO", "CLOCK", "WAIT"};
+    const char* icons[5] = {"<3", "*", "))", "o", "~"};
+    for (uint8_t i = 0; i < 5; i++) {
+        int y = 35 + i * 19;
         if (selected == i) {
-            display.fillRect(5, y-4, 118, 20, UI_DARK_RED);
-            display.drawRect(5, y-4, 118, 20, UI_PINK);
+            display.fillRect(5, y-4, 118, 18, UI_DARK_RED);
+            display.drawRect(5, y-4, 118, 18, UI_PINK);
             display.drawText(">", 10, y, 1);
             display.drawText(icons[i], 23, y, 1);
             display.drawText(names[i], 55, y, 1);
@@ -246,7 +347,9 @@ void RotaryMenu::drawMainMenu() {
 
 void RotaryMenu::drawFileMenu() {
     display.fill(UI_BLACK);
-    display.drawText(state == IMAGE_MENU ? "IMAGES" : "GIFS", state == IMAGE_MENU ? 39 : 48, 5, 2);
+    const char* title = (state == IMAGE_MENU) ? "IMAGES" : (state == AUDIO_MENU) ? "AUDIO" : "GIFS";
+    int titleX = (state == IMAGE_MENU) ? 39 : (state == AUDIO_MENU) ? 34 : 48;
+    display.drawText(title, titleX, 5, 2);
     display.drawLine(5, 25, 122, 25, UI_PINK);
 
     if (itemCount == 0) {
@@ -333,6 +436,57 @@ void RotaryMenu::drawWait() {
     display.drawText(dots[dotFrame], 61, 108, 2);
     display.drawText("PROCESSING", 37, 123, 1);
     display.drawText("SW = BACK", 35, 143, 1);
+}
+
+// ---------- Audio screen ----------
+void RotaryMenu::drawAudioScreen() {
+    display.fill(UI_BLACK);
+    display.drawLine(5, 3, 122, 3, UI_PINK);
+    drawHeart(10, 11, false); drawHeart(117, 11, true);
+    display.drawText("AUDIO", 34, 8, 2);
+    display.drawLine(5, 27, 122, 27, UI_RED);
+
+    // file name without extension, shortened to fit
+    char name[20];
+    strncpy(name, audio.currentName(), sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    char* dot = strrchr(name, '.');
+    if (dot) *dot = '\0';
+    display.drawText(name, 8, 40, 1);
+    display.drawText("PLAYING", 8, 56, 1);
+
+    display.drawRect(8, 76, 112, 12, UI_PINK);          // progress bar frame
+    display.drawText("VOL", 8, 104, 1);
+    display.drawRect(34, 102, 62, 10, UI_PINK);          // volume bar frame
+
+    display.drawLine(5, 135, 122, 135, UI_PINK);
+    display.drawText("TURN = VOLUME", 20, 140, 1);
+    display.drawText("SW = STOP", 35, 150, 1);
+
+    audioShownProgress = -1;
+    audioShownVolume   = -1;
+    updateAudioScreen();
+}
+
+void RotaryMenu::updateAudioScreen() {
+    int p = audio.progress();
+    int v = audio.volume();
+
+    if (p != audioShownProgress) {
+        audioShownProgress = p;
+        display.fillRect(9, 77, 110, 10, UI_BLACK);
+        display.fillRect(9, 77, (110 * p) / 100, 10, UI_PINK);
+    }
+
+    if (v != audioShownVolume) {
+        audioShownVolume = v;
+        display.fillRect(35, 103, 60, 8, UI_BLACK);
+        display.fillRect(35, 103, (60 * v) / 100, 8, UI_RED);
+        display.fillRect(98, 102, 28, 10, UI_BLACK);
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%d", v);
+        display.drawText(buf, 100, 104, 1);
+    }
 }
 
 // ---------- helpers ----------
