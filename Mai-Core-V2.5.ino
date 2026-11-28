@@ -3,6 +3,7 @@
 #include "config.h"
 #include "display.h"
 #include "media.h"
+#include "audio.h"
 #include "storage.h"
 #include "mai_network.h"
 #include "system.h"
@@ -47,6 +48,13 @@ void setup()
     );
 
     Serial.println("Initial image displayed");
+
+
+    // =========================
+    // AUDIO
+    // =========================
+
+    audio.begin();
 
 
     // =========================
@@ -124,6 +132,9 @@ void loop()
 {
     // Media فقط یک بار اینجا آپدیت می‌شود
     media.update();
+
+    // Audio: keeps the DAC ring buffer filled from the SD card
+    audio.update();
 
     // Rotary فقط منو را کنترل می‌کند
     rotaryMenu.update();

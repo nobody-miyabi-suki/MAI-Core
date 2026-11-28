@@ -64,6 +64,14 @@ void Display::fillCircle(int16_t x, int16_t y, int16_t r, uint16_t color) {
     tft.fillCircle(x, y, r, color);
 }
 
+void Display::drawRoundRect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color) {
+    tft.drawRoundRect(x, y, w, h, r, color);
+}
+
+void Display::fillRoundRect(int16_t x, int16_t y, int16_t w, int16_t h, int16_t r, uint16_t color) {
+    tft.fillRoundRect(x, y, w, h, r, color);
+}
+
 void Display::drawTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color) {
     tft.drawTriangle(x0, y0, x1, y1, x2, y2, color);
 }
@@ -83,16 +91,16 @@ void Display::pushImage(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t* da
     tft.endWrite();
 }
 
-void Display::drawText(String text, int16_t x, int16_t y, uint8_t size) {
-    tft.setTextColor(ST77XX_WHITE);
+void Display::drawText(String text, int16_t x, int16_t y, uint8_t size, uint16_t color) {
+    tft.setTextColor(color);
     tft.setTextSize(size);
     tft.setCursor(x, y);
     tft.print(text);
 }
 
-void Display::drawText(const char* text, int16_t x, int16_t y, uint8_t size) {
+void Display::drawText(const char* text, int16_t x, int16_t y, uint8_t size, uint16_t color) {
     if (text == nullptr) return;
-    tft.setTextColor(ST77XX_WHITE);
+    tft.setTextColor(color);
     tft.setTextSize(size);
     tft.setCursor(x, y);
     tft.print(text);

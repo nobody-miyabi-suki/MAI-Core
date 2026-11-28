@@ -2,26 +2,195 @@
 #include <Arduino.h>
 #include <SD.h>
 #include <SPI.h>
+#include "driver/gpio.h"
+#include "esp_timer.h"
 #include "config.h"
 #include "display.h"
 #include "storage.h"
 #include "media.h"
+#include "audio.h"
 
 RotaryMenu rotaryMenu;
 
 #define MENU_VISIBLE_ITEMS 6
 #define MENU_ITEM_HEIGHT   18
-#define MENU_START_Y       31
+#define MENU_START_Y       33
 #define BUTTON_DEBOUNCE    250
-#define ROTATE_DEBOUNCE    30
+#define MAIN_ITEMS         5
 
-#define UI_BLACK       ST77XX_BLACK
-#define UI_WHITE       ST77XX_WHITE
-#define UI_PINK        0xF81F
-#define UI_LIGHT_PINK  0xFDD7
-#define UI_RED         0xF800
-#define UI_DARK_RED    0x7800
-#define UI_SOFT_RED    0xE104
+#ifndef ROTARY_DEBOUNCE_US
+#define ROTARY_DEBOUNCE_US 2000
+#endif
+#ifndef ROTARY_REVERSED
+#define ROTARY_REVERSED 0
+#endif
+
+// =====================================================
+// THEME: sakura pastel (light pink)
+// =====================================================
+
+#define RGB565(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
+
+#define UI_BG      RGB565(255, 235, 242)   // page background, soft pink
+#define UI_BG2     RGB565(255, 214, 228)   // footer strip
+#define UI_CARD    RGB565(255, 255, 255)   // cards
+#define UI_SOFT    RGB565(248, 187, 208)   // borders, tracks
+#define UI_PINK    RGB565(255, 143, 177)   // header, selected card
+#define UI_HOT     RGB565(240, 98, 146)    // accents, hearts, bars
+#define UI_TEXT    RGB565(136, 14, 79)     // dark berry text
+#define UI_SHADOW  RGB565(173, 20, 87)     // text shadow
+
+
+// audio screen: last values drawn (to redraw only what changed)
+static int audioShownProgress = -1;
+static int audioShownVolume   = -1;
+
+// static frames of the clock / wait screens are drawn once
+static bool clockFrameDrawn = false;
+static bool waitFrameDrawn  = false;
+
+
+// =====================================================
+// ENCODER (interrupt driven)
+//
+// Same rule as the original polling code (one step per CLK rising edge,
+// direction from DT), but evaluated inside the interrupt. The direction is
+// read the instant the edge happens, so it stays correct even while the
+// main loop is busy drawing or reading the SD card.
+// =====================================================
+
+static volatile int32_t encSteps  = 0;
+static volatile int64_t encLastUs = 0;
+
+static portMUX_TYPE encMux = portMUX_INITIALIZER_UNLOCKED;
+
+static void IRAM_ATTR encoderISR()
+{
+    // act on the rising edge of CLK only
+    if (!gpio_get_level((gpio_num_t)ROTARY_CLK)) return;
+
+    // ignore contact bounce right after a step
+    int64_t now = esp_timer_get_time();
+    if (now - encLastUs < ROTARY_DEBOUNCE_US) return;
+    encLastUs = now;
+
+    // DT low at the rising edge = clockwise (same as the original code)
+    if (gpio_get_level((gpio_num_t)ROTARY_DT)) encSteps = encSteps - 1;
+    else                                       encSteps = encSteps + 1;
+}
+
+
+// =====================================================
+// small drawing helpers
+// =====================================================
+
+static void drawTextShadow(const char* t, int x, int y, uint8_t size, uint16_t fg, uint16_t sh)
+{
+    display.drawText(t, x + 1, y + 1, size, sh);
+    display.drawText(t, x, y, size, fg);
+}
+
+static void miniHeart(int x, int y, uint16_t c)
+{
+    display.fillCircle(x - 2, y - 1, 2, c);
+    display.fillCircle(x + 2, y - 1, 2, c);
+    display.fillTriangle(x - 4, y, x + 4, y, x, y + 5, c);
+}
+
+static void sparkle(int x, int y, uint16_t c)
+{
+    display.drawLine(x - 3, y, x + 3, y, c);
+    display.drawLine(x, y - 3, x, y + 3, c);
+    display.drawPixel(x - 1, y - 1, c);
+    display.drawPixel(x + 1, y - 1, c);
+    display.drawPixel(x - 1, y + 1, c);
+    display.drawPixel(x + 1, y + 1, c);
+}
+
+// header bar with a scalloped (cloud-like) bottom edge
+static void drawHeader(const char* title)
+{
+    display.fill(UI_BG);
+    display.fillRect(0, 0, 128, 24, UI_PINK);
+    for (int x = 4; x < 128; x += 8) display.fillCircle(x, 24, 4, UI_PINK);
+
+    int w = (int)strlen(title) * 12;
+    drawTextShadow(title, (128 - w) / 2, 5, 2, UI_CARD, UI_SHADOW);
+    sparkle(8, 12, UI_CARD);
+    sparkle(120, 12, UI_CARD);
+}
+
+static void drawFooter(const char* text)
+{
+    display.fillRect(0, 142, 128, 18, UI_BG2);
+    display.drawLine(0, 142, 127, 142, UI_SOFT);
+    int w = (int)strlen(text) * 6;
+    display.drawText(text, (128 - w) / 2, 147, 1, UI_TEXT);
+}
+
+static void drawCard(int x, int y, int w, int h, bool selected)
+{
+    if (selected) {
+        display.fillRoundRect(x, y, w, h, 6, UI_PINK);
+        display.drawRoundRect(x, y, w, h, 6, UI_HOT);
+    } else {
+        display.fillRoundRect(x, y, w, h, 6, UI_CARD);
+        display.drawRoundRect(x, y, w, h, 6, UI_SOFT);
+    }
+}
+
+// 12x12 icons: 0 heart, 1 sparkle, 2 note, 3 clock, 4 dots
+static void drawIcon(int which, int cx, int cy, uint16_t fg)
+{
+    switch (which) {
+        case 0:
+            display.fillCircle(cx - 3, cy - 2, 3, fg);
+            display.fillCircle(cx + 3, cy - 2, 3, fg);
+            display.fillTriangle(cx - 6, cy - 1, cx + 6, cy - 1, cx, cy + 6, fg);
+            break;
+        case 1:
+            display.fillTriangle(cx, cy - 6, cx - 2, cy, cx + 2, cy, fg);
+            display.fillTriangle(cx, cy + 6, cx - 2, cy, cx + 2, cy, fg);
+            display.fillTriangle(cx - 6, cy, cx, cy - 2, cx, cy + 2, fg);
+            display.fillTriangle(cx + 6, cy, cx, cy - 2, cx, cy + 2, fg);
+            break;
+        case 2:
+            display.fillCircle(cx - 2, cy + 4, 3, fg);
+            display.fillRect(cx, cy - 6, 2, 11, fg);
+            display.fillRect(cx, cy - 6, 5, 3, fg);
+            break;
+        case 3:
+            display.drawCircle(cx, cy, 6, fg);
+            display.drawCircle(cx, cy, 5, fg);
+            display.drawLine(cx, cy, cx, cy - 4, fg);
+            display.drawLine(cx, cy, cx + 3, cy, fg);
+            break;
+        default:
+            display.fillCircle(cx - 5, cy, 2, fg);
+            display.fillCircle(cx, cy, 2, fg);
+            display.fillCircle(cx + 5, cy, 2, fg);
+            break;
+    }
+}
+
+// pill-shaped bar with a round knob
+static void drawBar(int x, int y, int w, int h, int percent, uint16_t fillColor)
+{
+    display.fillRoundRect(x, y, w, h, h / 2, UI_SOFT);
+
+    if (percent > 0) {
+        int fw = (w * percent) / 100;
+        if (fw < h) fw = h;
+        display.fillRoundRect(x, y, fw, h, h / 2, fillColor);
+    }
+
+    int kx = x + (w * percent) / 100;
+    if (kx < x + h) kx = x + h;
+    if (kx > x + w - h) kx = x + w - h;
+    display.fillCircle(kx, y + h / 2, h / 2 + 2, fillColor);
+    display.fillCircle(kx, y + h / 2, h / 2 - 1, UI_CARD);
+}
+
 
 // ---------- constructor ----------
 RotaryMenu::RotaryMenu()
@@ -59,6 +228,10 @@ void RotaryMenu::begin()
     lastCLK = digitalRead(ROTARY_CLK);
     lastSW  = digitalRead(ROTARY_SW);
 
+    encSteps = 0;
+    encLastUs = 0;
+    attachInterrupt(digitalPinToInterrupt(ROTARY_CLK), encoderISR, CHANGE);
+
     state = MAIN_MENU;
     selected = 0;
     drawMainMenu();
@@ -68,12 +241,13 @@ void RotaryMenu::begin()
 void RotaryMenu::update()
 {
     if (state == MEDIA_SCREEN) {
+        rotationStep();                 // discard turns on this screen
         media.update();
         if (buttonPressed()) {
             media.stop();
             mediaPlaying = false;
             delay(150);
-            // برگشت به منوی قبلی (Images یا GIFs) با حفظ انتخاب
+            // back to the previous menu (Images or GIFs), keeping the selection
             state = previousMenuState;
             selected = previousSelected;
             drawFileMenu();
@@ -81,7 +255,37 @@ void RotaryMenu::update()
         return;
     }
 
+    if (state == AUDIO_SCREEN) {
+        int step = rotationStep();
+        if (step != 0) {
+            int v = (int)audio.volume() + step * 5;
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            audio.setVolume((uint8_t)v);
+            Serial.print("VOLUME ");
+            Serial.println(v);
+        }
+
+        bool stopped = buttonPressed();
+        if (stopped) {
+            audio.stop();
+            delay(150);
+        }
+
+        // button pressed, or the track finished by itself
+        if (stopped || !audio.isPlaying()) {
+            state = AUDIO_MENU;
+            selected = previousSelected;
+            drawFileMenu();
+            return;
+        }
+
+        updateAudioScreen();
+        return;
+    }
+
     if (state == CLOCK_SCREEN) {
+        rotationStep();
         drawClock();
         if (buttonPressed()) {
             state = MAIN_MENU;
@@ -93,6 +297,7 @@ void RotaryMenu::update()
     }
 
     if (state == WAIT_SCREEN) {
+        rotationStep();
         drawWait();
         if (buttonPressed()) {
             state = MAIN_MENU;
@@ -121,33 +326,35 @@ bool RotaryMenu::buttonPressed()
     return false;
 }
 
+// Detents turned since the last call (+ clockwise, - counter-clockwise).
+int RotaryMenu::rotationStep()
+{
+    portENTER_CRITICAL(&encMux);
+    int32_t s = encSteps;
+    encSteps = 0;
+    portEXIT_CRITICAL(&encMux);
+
+    if (s > 4)  s = 4;
+    if (s < -4) s = -4;
+
+#if ROTARY_REVERSED
+    s = -s;
+#endif
+    return (int)s;
+}
+
 void RotaryMenu::handleRotation()
 {
-    uint8_t maxItems = 0;
-    if (state == MAIN_MENU) maxItems = 4;
-    else maxItems = itemCount + 1;   // +1 برای BACK
+    int maxItems = (state == MAIN_MENU) ? MAIN_ITEMS : (int)itemCount + 1;   // +1 for BACK
+    if (maxItems <= 0) return;
 
-    if (maxItems == 0) return;
+    int steps = rotationStep();
+    if (steps == 0) return;
 
-    int clk = digitalRead(ROTARY_CLK);
-    if (clk != lastCLK && clk == HIGH) {
-        unsigned long now = millis();
-        if (now - lastRotateTime > ROTATE_DEBOUNCE) {
-            int dt = digitalRead(ROTARY_DT);
-            if (dt != clk) {
-                selected++;
-                if (selected >= maxItems) selected = 0;
-            } else {
-                selected--;
-                if (selected < 0) selected = maxItems - 1;
-            }
-            lastRotateTime = now;
+    selected = ((selected + steps) % maxItems + maxItems) % maxItems;
 
-            if (state == MAIN_MENU) drawMainMenu();
-            else drawFileMenu();
-        }
-    }
-    lastCLK = clk;
+    if (state == MAIN_MENU) drawMainMenu();
+    else drawFileMenu();
 }
 
 void RotaryMenu::handleButton()
@@ -157,9 +364,10 @@ void RotaryMenu::handleButton()
     if (state == MAIN_MENU) {
         switch (selected) {
             case 0: openImages(); break;
-            case 1: openGIFs();  break;
-            case 2: state = CLOCK_SCREEN; selected = 0; drawClock(); break;
-            case 3: state = WAIT_SCREEN; selected = 0; drawWait(); break;
+            case 1: openGIFs();   break;
+            case 2: openAudio();  break;
+            case 3: state = CLOCK_SCREEN; selected = 0; clockFrameDrawn = false; drawClock(); break;
+            case 4: state = WAIT_SCREEN;  selected = 0; waitFrameDrawn  = false; drawWait();  break;
         }
         return;
     }
@@ -170,10 +378,25 @@ void RotaryMenu::handleButton()
             selected = 0;
             drawMainMenu();
         } else {
-            // ذخیره‌ی منوی فعلی و گزینهٔ انتخاب‌شده برای برگشت بعدی
+            // remember the current menu and selection for the way back
             previousMenuState = state;
             previousSelected  = selected;
             showSelected();
+        }
+        return;
+    }
+
+    if (state == AUDIO_MENU) {
+        if (selected == itemCount) { // BACK
+            state = MAIN_MENU;
+            selected = 0;
+            drawMainMenu();
+        } else {
+            previousSelected = selected;
+            if (audio.play(itemPaths[selected])) {
+                state = AUDIO_SCREEN;
+                drawAudioScreen();
+            }
         }
     }
 }
@@ -207,6 +430,34 @@ void RotaryMenu::scanDirectory(const char* folder, bool isGIF)
     dir.close();
 }
 
+void RotaryMenu::scanAudio(const char* folder)
+{
+    if (itemCount >= MAX_ITEMS) return;
+    File dir = SD.open(folder);
+    if (!dir) return;
+    if (!dir.isDirectory()) { dir.close(); return; }
+
+    File file = dir.openNextFile();
+    while (file && itemCount < MAX_ITEMS) {
+        if (!file.isDirectory()) {
+            const char* fullName = file.name();
+            const char* slash = strrchr(fullName, '/');
+            const char* filename = slash ? slash + 1 : fullName;
+            size_t len = strlen(filename);
+            if (filename[0] != '.' && len >= 4 && strcasecmp(filename + len - 4, ".wav") == 0) {
+                strncpy(itemNames[itemCount], filename, NAME_LEN - 1);
+                itemNames[itemCount][NAME_LEN - 1] = '\0';
+                snprintf(itemPaths[itemCount], PATH_LEN, "%s/%s", folder, filename);
+                itemIsGIF[itemCount] = false;
+                itemCount++;
+            }
+        }
+        file.close();
+        file = dir.openNextFile();
+    }
+    dir.close();
+}
+
 void RotaryMenu::openImages() {
     state = IMAGE_MENU; selected = 0; itemCount = 0;
     scanDirectory(IMAGE_FOLDER, false);
@@ -217,41 +468,47 @@ void RotaryMenu::openGIFs() {
     scanDirectory(GIF_FOLDER, true);
     drawFileMenu();
 }
-
-void RotaryMenu::drawMainMenu() {
-    display.fill(UI_BLACK);
-    display.drawLine(5,3,122,3,UI_PINK);
-    drawHeart(10,11,false); drawHeart(117,11,true);
-    display.drawText("MAI CORE", 32,8,2);
-    display.drawLine(5,27,122,27,UI_RED);
-
-    const char* names[4] = {"IMAGES", "GIFS", "CLOCK", "WAIT"};
-    const char* icons[4] = {"<3", "*", "o", "~"};
-    for (uint8_t i = 0; i < 4; i++) {
-        int y = 39 + i * 23;
-        if (selected == i) {
-            display.fillRect(5, y-4, 118, 20, UI_DARK_RED);
-            display.drawRect(5, y-4, 118, 20, UI_PINK);
-            display.drawText(">", 10, y, 1);
-            display.drawText(icons[i], 23, y, 1);
-            display.drawText(names[i], 55, y, 1);
-        } else {
-            display.drawText(icons[i], 23, y, 1);
-            display.drawText(names[i], 55, y, 1);
-        }
-    }
-    display.drawLine(5,135,122,135,UI_PINK);
-    display.drawText("SW = SELECT", 27, 143, 1);
+void RotaryMenu::openAudio() {
+    state = AUDIO_MENU; selected = 0; itemCount = 0;
+    scanAudio(AUDIO_FOLDER);
+    drawFileMenu();
 }
 
+// ---------- main menu ----------
+void RotaryMenu::drawMainMenu() {
+    drawHeader("MAI CORE");
+
+    static const char* names[MAIN_ITEMS] = {"IMAGES", "GIFS", "AUDIO", "CLOCK", "WAIT"};
+
+    for (uint8_t i = 0; i < MAIN_ITEMS; i++) {
+        int y = 36 + i * 21;
+        bool sel = (selected == i);
+
+        drawCard(6, y, 116, 18, sel);
+        drawIcon(i, 21, y + 9, sel ? UI_CARD : UI_HOT);
+
+        if (sel) {
+            drawTextShadow(names[i], 38, y + 5, 1, UI_CARD, UI_SHADOW);
+            miniHeart(108, y + 8, UI_CARD);
+        } else {
+            display.drawText(names[i], 38, y + 5, 1, UI_TEXT);
+        }
+    }
+
+    drawFooter("TURN + CLICK");
+}
+
+// ---------- file menus (images, gifs, audio) ----------
 void RotaryMenu::drawFileMenu() {
-    display.fill(UI_BLACK);
-    display.drawText(state == IMAGE_MENU ? "IMAGES" : "GIFS", state == IMAGE_MENU ? 39 : 48, 5, 2);
-    display.drawLine(5, 25, 122, 25, UI_PINK);
+    const char* title = (state == IMAGE_MENU) ? "IMAGES" : (state == AUDIO_MENU) ? "AUDIO" : "GIFS";
+    drawHeader(title);
 
     if (itemCount == 0) {
-        display.drawText("NO FILES", 32, 65, 2);
-        display.drawText("SW = BACK", 28, 105, 1);
+        display.fillRoundRect(6, 44, 116, 80, 8, UI_CARD);
+        display.drawRoundRect(6, 44, 116, 80, 8, UI_SOFT);
+        display.drawText("(;_;)", 34, 62, 2, UI_HOT);
+        display.drawText("NO FILES", 16, 92, 2, UI_TEXT);
+        drawFooter("CLICK = BACK");
         return;
     }
 
@@ -264,75 +521,184 @@ void RotaryMenu::drawFileMenu() {
     for (uint8_t row = 0; row < MENU_VISIBLE_ITEMS; row++) {
         int index = first + row;
         if (index >= total) break;
+
         int y = MENU_START_Y + row * MENU_ITEM_HEIGHT;
+        bool sel  = (index == selected);
         bool back = (index == itemCount);
 
-        if (index == selected) {
-            display.fillRect(2, y-2, 122, 17, UI_DARK_RED);
-            display.drawRect(2, y-2, 122, 17, UI_PINK);
-            display.drawText(">", 6, y, 1);
+        drawCard(4, y, 116, 16, sel);
+
+        if (sel) miniHeart(12, y + 6, UI_CARD);
+        else     display.fillCircle(12, y + 8, 2, UI_SOFT);
+
+        char label[17];
+        if (back) {
+            strcpy(label, "< BACK");
+        } else {
+            strncpy(label, itemNames[index], 15);
+            label[15] = '\0';
+
+            // hide the file extension (.bin / .wav) so more of the name fits
+            char* dotPos = strrchr(itemNames[index], '.');
+            if (dotPos) {
+                size_t keep = (size_t)(dotPos - itemNames[index]);
+                if (keep > 15) keep = 15;
+                memcpy(label, itemNames[index], keep);
+                label[keep] = '\0';
+            }
         }
-        if (back) display.drawText("BACK", 22, y, 1);
-        else {
-            String name = String(itemNames[index]);
-            if (name.length() > 17) name = name.substring(0, 17);
-            display.drawText(name, 22, y, 1);
-        }
+
+        if (sel) drawTextShadow(label, 22, y + 4, 1, UI_CARD, UI_SHADOW);
+        else     display.drawText(label, 22, y + 4, 1, UI_TEXT);
     }
 
     if (total > MENU_VISIBLE_ITEMS) {
-        int barHeight = 110 / total;
-        if (barHeight < 6) barHeight = 6;
-        int barY = 30 + (selected * (110 - barHeight)) / (total - 1);
-        display.fillRect(124, barY, 3, barHeight, UI_PINK);
+        int trackH = 106;
+        int barH = (trackH * MENU_VISIBLE_ITEMS) / total;
+        if (barH < 10) barH = 10;
+        int barY = MENU_START_Y + (selected * (trackH - barH)) / (total - 1);
+        display.fillRoundRect(123, MENU_START_Y, 4, trackH, 2, UI_SOFT);
+        display.fillRoundRect(123, barY, 4, barH, 2, UI_HOT);
     }
 
-    display.drawLine(3, 140, 124, 140, UI_RED);
-    display.drawText("SW SELECT", 32, 146, 1);
+    drawFooter("CLICK = SELECT");
 }
 
-// ---------- Clock & Wait screens ----------
+// ---------- Clock screen ----------
 void RotaryMenu::drawClock() {
     static unsigned long lastDraw = 0;
     unsigned long now = millis();
-    if (now - lastDraw < 250) return;
+
+    if (clockFrameDrawn && now - lastDraw < 250) return;
     lastDraw = now;
+
+    if (!clockFrameDrawn) {
+        drawHeader("CLOCK");
+        display.fillRoundRect(6, 36, 116, 90, 8, UI_CARD);
+        display.drawRoundRect(6, 36, 116, 90, 8, UI_SOFT);
+        miniHeart(22, 50, UI_PINK);
+        miniHeart(106, 50, UI_PINK);
+        sparkle(64, 48, UI_HOT);
+        display.drawText("UPTIME", 46, 94, 1, UI_HOT);
+        miniHeart(44, 112, UI_SOFT);
+        miniHeart(64, 112, UI_PINK);
+        miniHeart(84, 112, UI_SOFT);
+        drawFooter("CLICK = BACK");
+        clockFrameDrawn = true;
+    }
 
     unsigned long totalSec = now / 1000;
     unsigned int h = totalSec / 3600, m = (totalSec % 3600) / 60, s = totalSec % 60;
     char buf[16];
-    sprintf(buf, "%02u:%02u:%02u", h, m, s);
+    snprintf(buf, sizeof(buf), "%02u:%02u:%02u", h, m, s);
 
-    display.fill(UI_BLACK);
-    display.drawLine(5, 5, 122, 5, UI_PINK);
-    drawHeart(12, 13, false); drawHeart(115, 13, true);
-    display.drawText("CLOCK", 42, 13, 2);
-    display.drawLine(5, 36, 122, 36, UI_RED);
-    display.drawText(buf, 27, 65, 2);
-    display.drawLine(20, 91, 107, 91, UI_PINK);
-    display.drawText("UPTIME", 44, 103, 1);
-    display.drawText("SW = BACK", 35, 140, 1);
+    display.fillRect(10, 62, 108, 24, UI_CARD);
+    display.drawText(buf, 16, 66, 2, UI_TEXT);
 }
 
+// ---------- Wait screen ----------
 void RotaryMenu::drawWait() {
     static unsigned long lastDraw = 0;
     static uint8_t frame = 0;
     unsigned long now = millis();
-    if (now - lastDraw < 180) return;
+
+    if (!waitFrameDrawn) {
+        drawHeader("MAI CORE");
+        display.fillRoundRect(6, 36, 116, 100, 8, UI_CARD);
+        display.drawRoundRect(6, 36, 116, 100, 8, UI_SOFT);
+        display.drawText("PLEASE WAIT", 31, 90, 1, UI_TEXT);
+        display.drawText("PROCESSING", 34, 122, 1, UI_HOT);
+        sparkle(20, 50, UI_PINK);
+        sparkle(108, 50, UI_PINK);
+        drawFooter("CLICK = BACK");
+        waitFrameDrawn = true;
+        lastDraw = 0;
+    }
+
+    if (lastDraw != 0 && now - lastDraw < 180) return;
     lastDraw = now;
     frame = (frame + 1) % 12;
 
-    display.fill(UI_BLACK);
-    display.drawLine(5, 5, 122, 5, UI_PINK);
-    display.drawText("MAI CORE", 38, 14, 2);
     bool pulse = (frame == 0 || frame == 1 || frame == 10 || frame == 11);
-    drawHeart(64, 65, pulse);
-    const char* dots[4] = {".", "..", "...", "...."};
-    uint8_t dotFrame = (frame / 3) % 4;
-    display.drawText("PLEASE WAIT", 30, 95, 1);
-    display.drawText(dots[dotFrame], 61, 108, 2);
-    display.drawText("PROCESSING", 37, 123, 1);
-    display.drawText("SW = BACK", 35, 143, 1);
+    display.fillRect(40, 44, 48, 42, UI_CARD);
+    drawHeart(64, 58, pulse);
+
+    static const char* dots[4] = {".", "..", "...", "...."};
+    const char* d = dots[(frame / 3) % 4];
+    display.fillRect(36, 102, 56, 18, UI_CARD);
+    display.drawText(d, (128 - (int)strlen(d) * 12) / 2, 102, 2, UI_HOT);
+}
+
+// ---------- Audio screen ----------
+static void drawEqualizer()
+{
+    display.fillRect(10, 48, 42, 22, UI_CARD);
+    uint32_t t = millis() / 120;
+    for (int i = 0; i < 5; i++) {
+        int h = 3 + (int)((t * (i + 3) + i * 7) % 14);
+        display.fillRoundRect(14 + i * 7, 66 - h, 4, h, 2, (i % 2) ? UI_PINK : UI_HOT);
+    }
+}
+
+void RotaryMenu::drawAudioScreen() {
+    drawHeader("AUDIO");
+
+    // now-playing card
+    display.fillRoundRect(6, 32, 116, 58, 8, UI_CARD);
+    display.drawRoundRect(6, 32, 116, 58, 8, UI_SOFT);
+
+    // file name without extension, shortened to fit
+    char name[19];
+    strncpy(name, audio.currentName(), sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    char* dot = strrchr(name, '.');
+    if (dot) *dot = '\0';
+    display.drawText(name, 12, 38, 1, UI_TEXT);
+
+    display.drawText("PLAYING", 56, 56, 1, UI_HOT);
+    miniHeart(106, 59, UI_PINK);
+
+    // volume card
+    display.fillRoundRect(6, 96, 116, 40, 8, UI_CARD);
+    display.drawRoundRect(6, 96, 116, 40, 8, UI_SOFT);
+    display.drawText("VOLUME", 12, 102, 1, UI_TEXT);
+
+    drawFooter("TURN=VOL CLICK=STOP");
+
+    audioShownProgress = -1;
+    audioShownVolume   = -1;
+    updateAudioScreen();
+}
+
+void RotaryMenu::updateAudioScreen() {
+    static unsigned long lastEq = 0;
+    unsigned long now = millis();
+
+    if (now - lastEq >= 130) {
+        lastEq = now;
+        drawEqualizer();
+    }
+
+    int p = audio.progress();
+    int v = audio.volume();
+
+    if (p != audioShownProgress) {
+        audioShownProgress = p;
+        display.fillRect(10, 70, 108, 16, UI_CARD);
+        drawBar(14, 76, 100, 6, p, UI_HOT);
+    }
+
+    if (v != audioShownVolume) {
+        audioShownVolume = v;
+        display.fillRect(10, 100, 108, 30, UI_CARD);
+        display.drawText("VOLUME", 12, 102, 1, UI_TEXT);
+
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%d", v);
+        display.drawText(buf, 116 - (int)strlen(buf) * 6, 102, 1, UI_HOT);
+
+        drawBar(14, 118, 100, 6, v, UI_PINK);
+    }
 }
 
 // ---------- helpers ----------
@@ -354,17 +720,18 @@ void RotaryMenu::showSelected() {
 
 void RotaryMenu::drawHeart(int x, int y, bool big) {
     if (big) {
-        display.fillCircle(x-5, y-3, 6, UI_PINK);
-        display.fillCircle(x+5, y-3, 6, UI_PINK);
-        display.fillTriangle(x-11, y, x+11, y, x, y+13, UI_PINK);
-        display.fillCircle(x, y+2, 2, UI_RED);
+        display.fillCircle(x - 6, y - 4, 7, UI_HOT);
+        display.fillCircle(x + 6, y - 4, 7, UI_HOT);
+        display.fillTriangle(x - 13, y - 1, x + 13, y - 1, x, y + 16, UI_HOT);
+        display.fillCircle(x - 8, y - 7, 2, UI_CARD);
     } else {
-        display.fillCircle(x-3, y-2, 3, UI_RED);
-        display.fillCircle(x+3, y-2, 3, UI_RED);
-        display.fillTriangle(x-6, y, x+6, y, x, y+8, UI_RED);
+        display.fillCircle(x - 4, y - 3, 5, UI_PINK);
+        display.fillCircle(x + 4, y - 3, 5, UI_PINK);
+        display.fillTriangle(x - 9, y - 1, x + 9, y - 1, x, y + 10, UI_PINK);
+        display.fillCircle(x - 6, y - 5, 1, UI_CARD);
     }
 }
 
 void RotaryMenu::drawTextSafe(const char* text, int x, int y, int size) {
-    if (text) display.drawText(String(text), x, y, size);
+    if (text) display.drawText(String(text), x, y, size, UI_TEXT);
 }
