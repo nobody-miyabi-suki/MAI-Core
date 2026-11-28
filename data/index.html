@@ -1,69 +1,96 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MAI Core Neural Interface</title>
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#171321">
+  <title>MAI Core · Experimental</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="ambient"></div>
-<header class="header">
-<div class="brand">
-<div class="core-icon">⚡</div>
-<div>
-<h1>MAI Core</h1>
-<p>Neural Assistant Interface</p>
-</div>
-</div>
-<div class="status">
-<span class="dot"></span>
-ONLINE
-</div>
-</header>
-<main class="layout">
-<section class="core-panel">
-<div class="panel-title">CORE VISUAL</div>
-<div class="image-frame">
-<img id="coreImage" src="image6.png" alt="MAI Core">
-<div class="image-glow"></div>
-</div>
-<div class="core-name">MAI SYSTEM</div>
-</section>
-<section class="dashboard">
-<div class="card">
-<div class="card-title">📡 NETWORK</div>
-<div id="network" class="data">Loading...</div>
-</div>
-<div class="card">
-<div class="card-title">🧠 SYSTEM</div>
-<div id="system" class="data">Loading...</div>
-</div>
-<div class="card">
-<div class="card-title">🎞 MEDIA CONTROL</div>
-<div id="mediaList">Loading...</div>
-<button onclick="stopMedia()">⏹ Stop Media</button>
-</div>
-<div class="card control">
-<div class="card-title">🎛 CONTROL</div>
-<button onclick="led()">💡 Toggle LED</button>
-<button onclick="restart()">🔄 Restart Core</button>
-</div>
-<div class="card files">
-<div class="card-title">📁 MEMORY FILES</div>
-<div class="storage">Storage: <span id="storage">Loading...</span></div>
-<div id="files">Loading...</div>
-<div class="upload">
-<input type="file" id="uploadFile">
-<div class="upload-buttons">
-<button onclick="uploadFile()">⬆ Upload</button>
-<button onclick="updateFiles()">↻ Refresh</button>
-</div>
-</div>
-</div>
-</section>
-</main>
-<footer>MAI Core • ESP32 Embedded Intelligence</footer>
-<script src="script.js"></script>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="MAI Core home">
+      <span class="brand-mark">M</span>
+      <span><strong>MAI Core</strong><small>Embedded media system</small></span>
+    </a>
+    <div class="status"><span class="status-dot"></span><span id="connectionStatus">CONNECTING</span></div>
+  </header>
+
+  <main class="layout">
+    <section class="hero panel">
+      <div class="eyebrow">EXPERIMENTAL FIRMWARE</div>
+      <h1>MAI Core <span>2.6</span></h1>
+      <p class="muted">A small display, a rotary encoder, and your SD media library.</p>
+      <div class="hero-orbit" aria-hidden="true"><div class="orbit-ring"></div><div class="orbit-core">M</div></div>
+      <div class="hero-footer"><span>ESP32</span><span>ST7735 · 128 × 160</span><span>SD MEDIA</span></div>
+    </section>
+
+    <section class="metrics">
+      <article class="panel metric-card">
+        <div class="card-heading"><span class="icon">⌁</span><h2>Network</h2></div>
+        <div id="network" class="data">Loading…</div>
+      </article>
+      <article class="panel metric-card">
+        <div class="card-heading"><span class="icon">◈</span><h2>System</h2></div>
+        <div id="system" class="data">Loading…</div>
+      </article>
+      <article class="panel metric-card">
+        <div class="card-heading"><span class="icon">▤</span><h2>SD storage</h2></div>
+        <div id="storageStats" class="data">Loading…</div>
+        <div class="storage-track"><span id="storageBar"></span></div>
+      </article>
+    </section>
+
+    <section class="panel section-panel">
+      <div class="section-heading">
+        <div><div class="eyebrow">PLAYBACK</div><h2>Media control</h2></div>
+        <button class="button button-secondary" id="stopMediaButton" type="button">Stop playback</button>
+      </div>
+      <div id="mediaStatus" class="muted compact">No playback information yet.</div>
+      <div id="mediaList" class="file-grid"><p class="muted">Loading media…</p></div>
+    </section>
+
+    <section class="panel section-panel">
+      <div class="section-heading">
+        <div><div class="eyebrow">SD CARD</div><h2>File manager</h2></div>
+        <button class="button button-secondary" id="refreshButton" type="button">Refresh</button>
+      </div>
+      <div class="upload-box">
+        <div class="upload-fields">
+          <label class="file-picker">Choose a file<input type="file" id="uploadFile" accept=".bin,.gif,.wav"></label>
+          <label class="select-label">Destination
+            <select id="uploadFolder">
+              <option value="/media/images">Images · RGB565 .bin</option>
+              <option value="/media/gifs">GIF animations · .gif</option>
+              <option value="/media/audio">Audio · .wav (disabled in this build)</option>
+            </select>
+          </label>
+          <button class="button button-primary" id="uploadButton" type="button">Upload to SD</button>
+        </div>
+        <div id="uploadStatus" class="muted compact" role="status">Files are written to the selected media folder.</div>
+      </div>
+      <div id="files" class="file-grid"><p class="muted">Loading files…</p></div>
+      <div class="file-pagination">
+        <button class="button button-secondary" id="previousPageButton" type="button" disabled>Previous</button>
+        <span id="filePageInfo" class="muted compact">Page 1</span>
+        <button class="button button-secondary" id="nextPageButton" type="button" disabled>Next</button>
+      </div>
+    </section>
+
+    <section class="panel control-panel">
+      <div><div class="eyebrow">HARDWARE</div><h2>Device controls</h2></div>
+      <div class="control-actions">
+        <button class="button button-secondary" id="ledButton" type="button">Toggle onboard LED</button>
+        <button class="button button-danger" id="restartButton" type="button">Restart ESP32</button>
+      </div>
+      <p class="muted compact">The LED control uses the configured status LED pin. Restart is queued by the firmware after the response is sent.</p>
+    </section>
+  </main>
+
+  <footer>MAI Core · v2.6 experimental · Local device dashboard</footer>
+  <script src="script.js"></script>
 </body>
 </html>

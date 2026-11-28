@@ -6,10 +6,18 @@
 
 Storage storage;
 
+Storage::Storage() : _sdReady(false), _sdMutex(nullptr) {}
 
-// =====================================================
-// CONSTRUCTOR-LIKE INITIAL STATE
-// =====================================================
+bool Storage::lock(uint32_t timeoutMs)
+{
+    if (_sdMutex == nullptr) return false;
+    return xSemaphoreTake(_sdMutex, pdMS_TO_TICKS(timeoutMs)) == pdTRUE;
+}
+
+void Storage::unlock()
+{
+    if (_sdMutex != nullptr) xSemaphoreGive(_sdMutex);
+}
 
 bool Storage::begin()
 {
@@ -20,7 +28,11 @@ bool Storage::begin()
 
 
     _sdReady = false;
-
+    if (_sdMutex == nullptr) _sdMutex = xSemaphoreCreateMutex();
+    if (_sdMutex == nullptr) {
+        Serial.println("SD mutex allocation failed");
+        return false;
+    }
 
     // =================================================
     // SPI
@@ -75,6 +87,12 @@ bool Storage::begin()
 
     _sdReady = true;
 
+    // Ensure the standard media folders exist so the menu and uploader have
+    // predictable destinations on a freshly formatted card.
+    if (!SD.exists(MEDIA_FOLDER)) SD.mkdir(MEDIA_FOLDER);
+    if (!SD.exists(IMAGE_FOLDER)) SD.mkdir(IMAGE_FOLDER);
+    if (!SD.exists(GIF_FOLDER)) SD.mkdir(GIF_FOLDER);
+    if (!SD.exists(AUDIO_FOLDER)) SD.mkdir(AUDIO_FOLDER);
 
     Serial.println(
         "SD OK!"
@@ -255,9 +273,10 @@ bool Storage::exists(
         return false;
 
 
-    return SD.exists(
-        path
-    );
+    if (!lock()) return false;
+    bool result = SD.exists(path);
+    unlock();
+    return result;
 }
 
 
@@ -277,15 +296,14 @@ size_t Storage::fileSize(
         return 0;
 
 
-    File file =
-        SD.open(
-            path,
-            FILE_READ
-        );
+    if (!lock()) return 0;
+    File file = SD.open(path, FILE_READ);
 
 
-    if (!file)
+    if (!file) {
+        unlock();
         return 0;
+    }
 
 
     size_t size =
@@ -293,8 +311,7 @@ size_t Storage::fileSize(
 
 
     file.close();
-
-
+    unlock();
     return size;
 }
 
@@ -315,13 +332,14 @@ bool Storage::remove(
         return false;
 
 
-    if (!SD.exists(path))
+    if (!lock()) return false;
+    if (!SD.exists(path)) {
+        unlock();
         return false;
-
-
-    return SD.remove(
-        path
-    );
+    }
+    bool result = SD.remove(path);
+    unlock();
+    return result;
 }
 
 
@@ -352,10 +370,12 @@ void Storage::listFiles(
     );
 
 
-    listRecursive(
-        folder,
-        0
-    );
+    if (!lock()) {
+        Serial.println("SD BUSY");
+        return;
+    }
+    listRecursive(folder, 0);
+    unlock();
 
 
     Serial.println(
@@ -373,6 +393,8 @@ void Storage::listRecursive(
     uint8_t depth
 )
 {
+    if (folder == nullptr || depth > 5) return;
+
     File root =
         SD.open(
             folder
@@ -441,9 +463,12 @@ void Storage::listRecursive(
             );
 
 
-            String subPath =
-                file.name();
-
+            String subPath = file.name();
+            if (!subPath.startsWith("/")) {
+                subPath = String(folder);
+                if (!subPath.endsWith("/")) subPath += '/';
+                subPath += file.name();
+            }
 
             file.close();
 

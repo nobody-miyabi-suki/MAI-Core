@@ -6,7 +6,28 @@
 // =====================
 
 #define MAI_NAME    "MAI Core"
-#define MAI_VERSION "2.5"
+#define MAI_VERSION "2.6-experimental"
+
+// Temporary hardware profile: keep audio code available, but do not start it
+// until the speaker/amplifier is available again.
+#define MAI_ENABLE_AUDIO 0
+
+// Menu capacity is per category (images, GIFs, and audio).
+#define MEDIA_MENU_MAX_ITEMS 100
+#define MEDIA_MENU_NAME_LEN 64
+#define MEDIA_MENU_PATH_LEN 192
+
+// AnimatedGIF Turbo mode trades additional heap for faster LZW decoding.
+// It is enabled only when the runtime free-heap check passes.
+#define MAI_ENABLE_GIF_TURBO 1
+#define MAI_GIF_TURBO_MIN_FREE_HEAP (64UL * 1024UL)
+
+// Dashboard GPIO. Change only if your board uses a different onboard LED pin.
+#define STATUS_LED_PIN 2
+#define STATUS_LED_ACTIVE_HIGH 1
+
+// Maximum size accepted by the web uploader.
+#define MAI_MAX_UPLOAD_BYTES (8UL * 1024UL * 1024UL)
 
 
 // =====================

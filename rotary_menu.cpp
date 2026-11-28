@@ -6,7 +6,10 @@
 #include "display.h"
 #include "storage.h"
 #include "media.h"
+#if MAI_ENABLE_AUDIO
 #include "audio.h"
+#endif
+#include <string.h>
 
 RotaryMenu rotaryMenu;
 
@@ -42,7 +45,7 @@ RotaryMenu::RotaryMenu()
     lastRotateTime = 0;
     mediaPlaying = false;
 
-    for (uint8_t i = 0; i < MAX_ITEMS; i++) {
+    for (uint16_t i = 0; i < MAX_ITEMS; i++) {
         itemNames[i][0] = '\0';
         itemPaths[i][0] = '\0';
         itemIsGIF[i] = false;
@@ -73,52 +76,54 @@ void RotaryMenu::begin()
 void RotaryMenu::update()
 {
     if (state == MEDIA_SCREEN) {
-        media.update();
+        // media.update() is called once from the main loop, not here.
+        // A non-looping GIF may finish by itself; leave its viewer screen then.
+        if (!media.isPlaying() && media.currentPath()[0] == '\0') {
+            externalMediaStopped();
+            return;
+        }
         if (buttonPressed()) {
             media.stop();
             mediaPlaying = false;
-            delay(150);
-            // برگشت به منوی قبلی (Images یا GIFs) با حفظ انتخاب
+            delay(120);
             state = previousMenuState;
             selected = previousSelected;
-            drawFileMenu();
+            if (state == MAIN_MENU) drawMainMenu();
+            else drawFileMenu();
         }
         return;
     }
 
+#if MAI_ENABLE_AUDIO
     if (state == AUDIO_SCREEN) {
         int step = rotationStep();
         if (step != 0) {
-            int v = (int)audio.volume() + step * 5;
-            if (v < 0) v = 0;
-            if (v > 100) v = 100;
-            audio.setVolume((uint8_t)v);
+            int volume = (int)audio.volume() + step * 5;
+            volume = constrain(volume, 0, 100);
+            audio.setVolume((uint8_t)volume);
         }
-
-        bool stopped = buttonPressed();
+        const bool stopped = buttonPressed();
         if (stopped) {
             audio.stop();
-            delay(150);
+            delay(120);
         }
-
-        // button pressed, or the track finished by itself
         if (stopped || !audio.isPlaying()) {
             state = AUDIO_MENU;
             selected = previousSelected;
             drawFileMenu();
             return;
         }
-
         updateAudioScreen();
         return;
     }
+#endif
 
     if (state == CLOCK_SCREEN) {
         drawClock();
         if (buttonPressed()) {
             state = MAIN_MENU;
             selected = 0;
-            delay(150);
+            delay(120);
             drawMainMenu();
         }
         return;
@@ -129,7 +134,7 @@ void RotaryMenu::update()
         if (buttonPressed()) {
             state = MAIN_MENU;
             selected = 0;
-            delay(150);
+            delay(120);
             drawMainMenu();
         }
         return;
@@ -137,6 +142,42 @@ void RotaryMenu::update()
 
     handleRotation();
     handleButton();
+}
+
+void RotaryMenu::externalMediaStarted()
+{
+    if (state != MEDIA_SCREEN) {
+        previousMenuState = state;
+        previousSelected = selected;
+    }
+    state = MEDIA_SCREEN;
+    mediaPlaying = media.isPlaying();
+}
+
+void RotaryMenu::externalMediaStopped()
+{
+    if (state == MEDIA_SCREEN) {
+        state = previousMenuState;
+        selected = previousSelected;
+        mediaPlaying = false;
+
+        if (state == IMAGE_MENU) {
+            itemCount = 0;
+            scanDirectory(IMAGE_FOLDER, false);
+        } else if (state == GIF_MENU) {
+            itemCount = 0;
+            scanDirectory(GIF_FOLDER, true);
+        }
+#if MAI_ENABLE_AUDIO
+        else if (state == AUDIO_MENU) {
+            itemCount = 0;
+            scanAudio(AUDIO_FOLDER);
+        }
+#endif
+        if (selected > (int)itemCount) selected = itemCount;
+        if (state == MAIN_MENU) drawMainMenu();
+        else drawFileMenu();
+    }
 }
 
 // ---------- button & rotation ----------
@@ -155,26 +196,27 @@ bool RotaryMenu::buttonPressed()
 
 void RotaryMenu::handleRotation()
 {
-    uint8_t maxItems = 0;
-    if (state == MAIN_MENU) maxItems = 5;
-    else maxItems = itemCount + 1;   // +1 برای BACK
-
+    uint16_t maxItems = 0;
+    if (state == MAIN_MENU) {
+#if MAI_ENABLE_AUDIO
+        maxItems = 5;
+#else
+        maxItems = 4;
+#endif
+    } else {
+        maxItems = itemCount + 1; // BACK
+    }
     if (maxItems == 0) return;
 
-    int clk = digitalRead(ROTARY_CLK);
+    const int clk = digitalRead(ROTARY_CLK);
     if (clk != lastCLK && clk == HIGH) {
-        unsigned long now = millis();
+        const unsigned long now = millis();
         if (now - lastRotateTime > ROTATE_DEBOUNCE) {
-            int dt = digitalRead(ROTARY_DT);
-            if (dt != clk) {
-                selected++;
-                if (selected >= maxItems) selected = 0;
-            } else {
-                selected--;
-                if (selected < 0) selected = maxItems - 1;
-            }
+            const int dt = digitalRead(ROTARY_DT);
+            selected += (dt != clk) ? 1 : -1;
+            if (selected >= (int)maxItems) selected = 0;
+            if (selected < 0) selected = (int)maxItems - 1;
             lastRotateTime = now;
-
             if (state == MAIN_MENU) drawMainMenu();
             else drawFileMenu();
         }
@@ -189,30 +231,36 @@ void RotaryMenu::handleButton()
     if (state == MAIN_MENU) {
         switch (selected) {
             case 0: openImages(); break;
-            case 1: openGIFs();  break;
+            case 1: openGIFs(); break;
+#if MAI_ENABLE_AUDIO
             case 2: openAudio(); break;
             case 3: state = CLOCK_SCREEN; selected = 0; drawClock(); break;
             case 4: state = WAIT_SCREEN; selected = 0; drawWait(); break;
+#else
+            case 2: state = CLOCK_SCREEN; selected = 0; drawClock(); break;
+            case 3: state = WAIT_SCREEN; selected = 0; drawWait(); break;
+#endif
+            default: break;
         }
         return;
     }
 
     if (state == IMAGE_MENU || state == GIF_MENU) {
-        if (selected == itemCount) { // BACK
+        if (selected == itemCount) {
             state = MAIN_MENU;
             selected = 0;
             drawMainMenu();
         } else {
-            // ذخیره‌ی منوی فعلی و گزینهٔ انتخاب‌شده برای برگشت بعدی
             previousMenuState = state;
-            previousSelected  = selected;
+            previousSelected = selected;
             showSelected();
         }
         return;
     }
 
+#if MAI_ENABLE_AUDIO
     if (state == AUDIO_MENU) {
-        if (selected == itemCount) { // BACK
+        if (selected == itemCount) {
             state = MAIN_MENU;
             selected = 0;
             drawMainMenu();
@@ -224,32 +272,69 @@ void RotaryMenu::handleButton()
             }
         }
     }
+#endif
 }
 
 // ---------- file scanning & menus ----------
 void RotaryMenu::scanDirectory(const char* folder, bool isGIF)
 {
-    if (itemCount >= MAX_ITEMS) return;
+    if (!storage.sdReady() || !storage.lock(2000)) return;
+    scanDirectoryRecursive(folder, isGIF, 0);
+    storage.unlock();
+}
+
+void RotaryMenu::scanDirectoryRecursive(const char* folder, bool isGIF, uint8_t depth)
+{
+    if (folder == nullptr || depth > 4 || itemCount >= MAX_ITEMS) return;
+
     File dir = SD.open(folder);
-    if (!dir) return;
-    if (!dir.isDirectory()) { dir.close(); return; }
+    if (!dir || !dir.isDirectory()) {
+        if (dir) dir.close();
+        return;
+    }
 
     File file = dir.openNextFile();
     while (file && itemCount < MAX_ITEMS) {
-        if (!file.isDirectory()) {
-            const char* fullName = file.name();
-            const char* slash = strrchr(fullName, '/');
-            const char* filename = slash ? slash + 1 : fullName;
-            size_t len = strlen(filename);
-            if (len >= 4 && strcmp(filename + len - 4, ".bin") == 0) {
-                strncpy(itemNames[itemCount], filename, NAME_LEN - 1);
-                itemNames[itemCount][NAME_LEN - 1] = '\0';
-                snprintf(itemPaths[itemCount], PATH_LEN, "%s/%s", folder, filename);
-                itemIsGIF[itemCount] = isGIF;
-                itemCount++;
-            }
+        String entry = file.name();
+        if (entry.length() == 0 || entry.startsWith(".")) {
+            file.close();
+            file = dir.openNextFile();
+            continue;
         }
-        file.close();
+
+        String fullPath = entry;
+        if (!fullPath.startsWith("/")) {
+            fullPath = String(folder);
+            if (!fullPath.endsWith("/")) fullPath += '/';
+            fullPath += entry;
+        }
+
+        const int slash = fullPath.lastIndexOf('/');
+        const String filename = fullPath.substring(slash + 1);
+        if (filename.startsWith(".")) {
+            file.close();
+            file = dir.openNextFile();
+            continue;
+        }
+
+        if (file.isDirectory()) {
+            file.close();
+            scanDirectoryRecursive(fullPath.c_str(), isGIF, depth + 1);
+        } else {
+            String lower = filename;
+            lower.toLowerCase();
+            const bool accepted = isGIF
+                ? (lower.endsWith(".gif") || lower.endsWith(".bin"))
+                : lower.endsWith(".bin");
+
+            if (accepted && filename.length() < NAME_LEN && fullPath.length() < PATH_LEN) {
+                strcpy(itemNames[itemCount], filename.c_str());
+                strcpy(itemPaths[itemCount], fullPath.c_str());
+                itemIsGIF[itemCount] = isGIF;
+                ++itemCount;
+            }
+            file.close();
+        }
         file = dir.openNextFile();
     }
     dir.close();
@@ -274,33 +359,39 @@ int RotaryMenu::rotationStep()
     return step;
 }
 
+#if MAI_ENABLE_AUDIO
 void RotaryMenu::scanAudio(const char* folder)
 {
-    if (itemCount >= MAX_ITEMS) return;
+    if (itemCount >= MAX_ITEMS || !storage.sdReady() || !storage.lock(1500)) return;
     File dir = SD.open(folder);
-    if (!dir) return;
-    if (!dir.isDirectory()) { dir.close(); return; }
-
+    if (!dir || !dir.isDirectory()) {
+        if (dir) dir.close();
+        storage.unlock();
+        return;
+    }
     File file = dir.openNextFile();
     while (file && itemCount < MAX_ITEMS) {
         if (!file.isDirectory()) {
-            const char* fullName = file.name();
-            const char* slash = strrchr(fullName, '/');
-            const char* filename = slash ? slash + 1 : fullName;
-            size_t len = strlen(filename);
-            if (filename[0] != '.' && len >= 4 && strcasecmp(filename + len - 4, ".wav") == 0) {
-                strncpy(itemNames[itemCount], filename, NAME_LEN - 1);
-                itemNames[itemCount][NAME_LEN - 1] = '\0';
-                snprintf(itemPaths[itemCount], PATH_LEN, "%s/%s", folder, filename);
+            String fullPath = file.name();
+            if (!fullPath.startsWith("/")) fullPath = String(folder) + "/" + fullPath;
+            String filename = fullPath.substring(fullPath.lastIndexOf('/') + 1);
+            String lower = filename;
+            lower.toLowerCase();
+            if (!filename.startsWith(".") && lower.endsWith(".wav") &&
+                filename.length() < NAME_LEN && fullPath.length() < PATH_LEN) {
+                strcpy(itemNames[itemCount], filename.c_str());
+                strcpy(itemPaths[itemCount], fullPath.c_str());
                 itemIsGIF[itemCount] = false;
-                itemCount++;
+                ++itemCount;
             }
         }
         file.close();
         file = dir.openNextFile();
     }
     dir.close();
+    storage.unlock();
 }
+#endif
 
 void RotaryMenu::openImages() {
     state = IMAGE_MENU; selected = 0; itemCount = 0;
@@ -313,11 +404,13 @@ void RotaryMenu::openGIFs() {
     drawFileMenu();
 }
 
+#if MAI_ENABLE_AUDIO
 void RotaryMenu::openAudio() {
     state = AUDIO_MENU; selected = 0; itemCount = 0;
     scanAudio(AUDIO_FOLDER);
     drawFileMenu();
 }
+#endif
 
 void RotaryMenu::drawMainMenu() {
     display.fill(UI_BLACK);
@@ -326,20 +419,24 @@ void RotaryMenu::drawMainMenu() {
     display.drawText("MAI CORE", 32,8,2);
     display.drawLine(5,27,122,27,UI_RED);
 
+#if MAI_ENABLE_AUDIO
     const char* names[5] = {"IMAGES", "GIFS", "AUDIO", "CLOCK", "WAIT"};
     const char* icons[5] = {"<3", "*", "))", "o", "~"};
-    for (uint8_t i = 0; i < 5; i++) {
-        int y = 35 + i * 19;
+    const uint8_t count = 5;
+#else
+    const char* names[4] = {"IMAGES", "GIFS", "CLOCK", "WAIT"};
+    const char* icons[4] = {"<3", "*", "o", "~"};
+    const uint8_t count = 4;
+#endif
+    for (uint8_t i = 0; i < count; ++i) {
+        const int y = 39 + i * 23;
         if (selected == i) {
-            display.fillRect(5, y-4, 118, 18, UI_DARK_RED);
-            display.drawRect(5, y-4, 118, 18, UI_PINK);
+            display.fillRect(5, y-4, 118, 19, UI_DARK_RED);
+            display.drawRect(5, y-4, 118, 19, UI_PINK);
             display.drawText(">", 10, y, 1);
-            display.drawText(icons[i], 23, y, 1);
-            display.drawText(names[i], 55, y, 1);
-        } else {
-            display.drawText(icons[i], 23, y, 1);
-            display.drawText(names[i], 55, y, 1);
         }
+        display.drawText(icons[i], 25, y, 1);
+        display.drawText(names[i], 55, y, 1);
     }
     display.drawLine(5,135,122,135,UI_PINK);
     display.drawText("SW = SELECT", 27, 143, 1);
@@ -347,8 +444,13 @@ void RotaryMenu::drawMainMenu() {
 
 void RotaryMenu::drawFileMenu() {
     display.fill(UI_BLACK);
+#if MAI_ENABLE_AUDIO
     const char* title = (state == IMAGE_MENU) ? "IMAGES" : (state == AUDIO_MENU) ? "AUDIO" : "GIFS";
     int titleX = (state == IMAGE_MENU) ? 39 : (state == AUDIO_MENU) ? 34 : 48;
+#else
+    const char* title = (state == IMAGE_MENU) ? "IMAGES" : "GIFS";
+    int titleX = (state == IMAGE_MENU) ? 39 : 48;
+#endif
     display.drawText(title, titleX, 5, 2);
     display.drawLine(5, 25, 122, 25, UI_PINK);
 
@@ -358,7 +460,7 @@ void RotaryMenu::drawFileMenu() {
         return;
     }
 
-    uint8_t total = itemCount + 1;
+    uint16_t total = itemCount + 1;
     int first = selected - 2;
     if (first < 0) first = 0;
     if (first > total - MENU_VISIBLE_ITEMS) first = total - MENU_VISIBLE_ITEMS;
@@ -438,6 +540,7 @@ void RotaryMenu::drawWait() {
     display.drawText("SW = BACK", 35, 143, 1);
 }
 
+#if MAI_ENABLE_AUDIO
 // ---------- Audio screen ----------
 void RotaryMenu::drawAudioScreen() {
     display.fill(UI_BLACK);
@@ -488,6 +591,8 @@ void RotaryMenu::updateAudioScreen() {
         display.drawText(buf, 100, 104, 1);
     }
 }
+
+#endif
 
 // ---------- helpers ----------
 void RotaryMenu::showSelected() {

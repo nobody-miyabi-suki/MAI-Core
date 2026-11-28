@@ -5,6 +5,8 @@
 #include <SPI.h>
 #include "soc/rtc_io_reg.h"
 
+#if MAI_ENABLE_AUDIO
+
 // ---------------------------------------------------------------
 // Settings (can be overridden in config.h)
 // ---------------------------------------------------------------
@@ -477,3 +479,5 @@ void Audio::update()
         stop();                                 // track finished
     }
 }
+
+#endif // MAI_ENABLE_AUDIO

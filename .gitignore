@@ -1,3 +1,6 @@
 .vscode/
 *.bin
-*.log
+*.log.pio/
+*.part
+*.bak
+mai_api_secrets.h

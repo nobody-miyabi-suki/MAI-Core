@@ -5,6 +5,8 @@
 #include <FS.h>
 #include <SD.h>
 #include <SPI.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include "config.h"
 
@@ -14,6 +16,12 @@
 class Storage
 {
 public:
+
+    Storage();
+
+    // Shared SD/SPI lock. Callers must release it after each operation.
+    bool lock(uint32_t timeoutMs = 1000);
+    void unlock();
 
     // -----------------------------
     // Initialization
@@ -58,6 +66,7 @@ private:
     // -----------------------------
 
     bool _sdReady;
+    SemaphoreHandle_t _sdMutex;
 
     // -----------------------------
     // Recursive listing

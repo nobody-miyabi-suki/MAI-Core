@@ -4,65 +4,45 @@
 #include <Arduino.h>
 #include <FS.h>
 #include <SD.h>
+#include "config.h"
 
 class Media
 {
 public:
-
     Media();
 
     void begin();
-
     bool showImage(const char* path);
-
     bool playGIF(const char* path);
-
     void update();
-
     void stop();
 
-    bool isPlaying();
+    bool isPlaying() const;
+    bool isGIF() const;
+    bool isLegacyAnimation() const;
+    const char* currentPath() const;
+    void getStatus(bool& playingOut, bool& gifOut, bool& legacyOut,
+                   char* pathOut, size_t pathOutSize) const;
 
 private:
-
-    File mediaFile;
-
+    File legacyFile;
     bool playing;
-    bool isGif;
+    bool legacyAnimation;
+    bool gifOpened;
+    bool gifEndReached;
+    bool gifTurboAllocated;
+    bool gifInfiniteLoop;
 
-    uint32_t fileSize;
-    uint32_t frameSize;
-    uint32_t frameCount;
-    uint32_t currentFrame;
-
+    uint32_t legacyFrameCount;
+    uint32_t legacyFrameIndex;
     unsigned long lastFrameTime;
     unsigned long frameDelay;
+    int16_t gifLoopsRemaining;
+    char activePath[MEDIA_MENU_PATH_LEN];
 
-    // -------------------------------------------------
-    // IMAGE
-    // -------------------------------------------------
-
-    bool showNormalImage(File &file);
-
-    bool showRotatedImage(File &file);
-
-    // -------------------------------------------------
-    // GIF
-    // -------------------------------------------------
-
-    bool loadNextFrame();
-
-    void drawFrame(File &file);
-
-    // -------------------------------------------------
-    // HELPERS
-    // -------------------------------------------------
-
-    uint16_t read16(File &file);
-
-    bool validImageSize(uint32_t size);
-
-    void closeFile();
+    bool drawLegacyFrame();
+    bool decodeGIFFrame();
+    void closePlayback();
 };
 
 extern Media media;

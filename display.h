@@ -22,8 +22,10 @@ public:
     void drawTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color);
     void fillTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t color);
 
-    // نسخهٔ اصلاح‌شده بدون const
-    void pushImage(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t* data);
+    // Pixel buffers are transferred while holding the shared SD/TFT SPI mutex.
+    bool pushImage(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t* data);
+    bool pushImageRect(int16_t x, int16_t y, int16_t w, int16_t h,
+                       uint16_t* data, uint16_t stride, bool bigEndian);
 
     void drawText(String text, int16_t x, int16_t y, uint8_t size);
     void drawText(const char* text, int16_t x, int16_t y, uint8_t size);
@@ -32,7 +34,6 @@ public:
     int16_t width();
     int16_t height();
 
-    Adafruit_ST7735& raw();
 
 private:
     Adafruit_ST7735 tft;
