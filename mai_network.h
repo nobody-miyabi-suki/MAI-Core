@@ -12,11 +12,30 @@ public:
 
     void begin();
 
+    // call from loop(): reconnects Wi-Fi and starts mDNS when it is up
+    void update();
+
+    bool connected();
+
     String getSSID();
 
     String getIP();
 
     int getRSSI();
+
+    String getMAC();
+
+    String getAPIP();
+
+    int getAPClients();
+
+    String getHostname();       // "mai-core.local"
+
+private:
+
+    bool mdnsStarted = false;
+
+    void startMDNS();
 
 };
 

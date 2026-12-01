@@ -24,6 +24,12 @@ public:
 
     uint32_t uptime();
 
+    uint32_t heapTotal();
+
+    uint32_t heapMinFree();
+
+    const char* chipModel();
+
 };
 
 

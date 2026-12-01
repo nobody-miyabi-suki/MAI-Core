@@ -1,5 +1,6 @@
 #include "mai_network.h"
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include "config.h"
 
 MaiNetwork network;
@@ -22,17 +23,27 @@ void MaiNetwork::begin()
     // ----------------------------------------------------
 
     WiFi.mode(WIFI_AP_STA);
+    WiFi.setHostname(MAI_HOSTNAME);
+    WiFi.setAutoReconnect(true);
 
 
     // ----------------------------------------------------
-    // MAI HOTSPOT
+    // MAI HOTSPOT (credentials come from secrets.h)
     // ----------------------------------------------------
 
-    const char* AP_SSID = "MAI-Core";
-    const char* AP_PASSWORD = "m-daisy";
+    bool apOk;
 
+    if (strlen(AP_PASSWORD) >= 8)
+    {
+        apOk = WiFi.softAP(AP_SSID, AP_PASSWORD);
+    }
+    else
+    {
+        Serial.println("AP password missing or shorter than 8: open hotspot");
+        apOk = WiFi.softAP(AP_SSID);
+    }
 
-    if(WiFi.softAP(AP_SSID, AP_PASSWORD))
+    if (apOk)
     {
         Serial.println("HOTSPOT READY");
 
@@ -52,17 +63,21 @@ void MaiNetwork::begin()
     // CONNECT TO NORMAL WIFI
     // ----------------------------------------------------
 
-    Serial.println("Connecting...");
+    if (strlen(WIFI_SSID) == 0)
+    {
+        Serial.println("No WIFI_SSID in secrets.h: hotspot only");
+        Serial.println();
+        return;
+    }
 
+    Serial.println("Connecting...");
 
     WiFi.begin(
         WIFI_SSID,
         WIFI_PASSWORD
     );
 
-
     unsigned long startTime = millis();
-
 
     while(
         WiFi.status() != WL_CONNECTED &&
@@ -74,9 +89,7 @@ void MaiNetwork::begin()
         Serial.print(".");
     }
 
-
     Serial.println();
-
 
     if(WiFi.status() == WL_CONNECTED)
     {
@@ -86,33 +99,93 @@ void MaiNetwork::begin()
         Serial.println(WiFi.SSID());
 
         Serial.print("IP: ");
-        Serial.println(
-            WiFi.localIP()
-        );
+        Serial.println(WiFi.localIP());
 
         Serial.print("RSSI: ");
-        Serial.print(
-            WiFi.RSSI()
-        );
+        Serial.print(WiFi.RSSI());
         Serial.println(" dBm");
+
+        startMDNS();
     }
     else
     {
         Serial.println("WIFI FAILED");
 
-        Serial.println(
-            "HOTSPOT MODE ONLY"
-        );
+        Serial.println("HOTSPOT MODE ONLY (will keep retrying)");
     }
-
 
     Serial.println();
 }
 
 
 // ========================================================
-// GET SSID
+// mDNS: http://mai-core.local
 // ========================================================
+
+void MaiNetwork::startMDNS()
+{
+    if (mdnsStarted)
+    {
+        return;
+    }
+
+    if (MDNS.begin(MAI_HOSTNAME))
+    {
+        MDNS.addService("http", "tcp", 80);
+        mdnsStarted = true;
+
+        Serial.print("mDNS: http://");
+        Serial.print(MAI_HOSTNAME);
+        Serial.println(".local");
+    }
+    else
+    {
+        Serial.println("mDNS FAILED");
+    }
+}
+
+
+// ========================================================
+// UPDATE (reconnect + mDNS)
+// ========================================================
+
+void MaiNetwork::update()
+{
+    static unsigned long lastOk = 0;
+    static unsigned long lastTry = 0;
+
+    unsigned long now = millis();
+
+    if (WiFi.status() == WL_CONNECTED)
+    {
+        lastOk = now;
+        startMDNS();
+        return;
+    }
+
+    if (strlen(WIFI_SSID) == 0)
+    {
+        return;
+    }
+
+    // not connected: try again every 30 seconds
+    if (now - lastOk > 30000UL && now - lastTry > 30000UL)
+    {
+        lastTry = now;
+        Serial.println("WiFi: reconnecting...");
+        WiFi.reconnect();
+    }
+}
+
+
+// ========================================================
+// GETTERS
+// ========================================================
+
+bool MaiNetwork::connected()
+{
+    return WiFi.status() == WL_CONNECTED;
+}
 
 String MaiNetwork::getSSID()
 {
@@ -124,11 +197,6 @@ String MaiNetwork::getSSID()
     return "Not Connected";
 }
 
-
-// ========================================================
-// GET STA IP
-// ========================================================
-
 String MaiNetwork::getIP()
 {
     if(WiFi.status() == WL_CONNECTED)
@@ -139,11 +207,6 @@ String MaiNetwork::getIP()
     return "Not Connected";
 }
 
-
-// ========================================================
-// GET RSSI
-// ========================================================
-
 int MaiNetwork::getRSSI()
 {
     if(WiFi.status() == WL_CONNECTED)
@@ -152,4 +215,24 @@ int MaiNetwork::getRSSI()
     }
 
     return 0;
+}
+
+String MaiNetwork::getMAC()
+{
+    return WiFi.macAddress();
+}
+
+String MaiNetwork::getAPIP()
+{
+    return WiFi.softAPIP().toString();
+}
+
+int MaiNetwork::getAPClients()
+{
+    return WiFi.softAPgetStationNum();
+}
+
+String MaiNetwork::getHostname()
+{
+    return String(MAI_HOSTNAME) + ".local";
 }

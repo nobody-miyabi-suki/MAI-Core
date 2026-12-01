@@ -37,3 +37,24 @@ uint32_t SystemInfo::uptime()
 {
     return (millis() - startTime) / 1000;
 }
+
+
+
+uint32_t SystemInfo::heapTotal()
+{
+    return ESP.getHeapSize();
+}
+
+
+
+uint32_t SystemInfo::heapMinFree()
+{
+    return ESP.getMinFreeHeap();
+}
+
+
+
+const char* SystemInfo::chipModel()
+{
+    return ESP.getChipModel();
+}

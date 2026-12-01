@@ -18,12 +18,6 @@ private:
         AsyncWebServerRequest* request
     );
 
-    void appendFilesRecursive(
-        String& json,
-        bool& first,
-        const char* folder
-    );
-
 
 public:
 

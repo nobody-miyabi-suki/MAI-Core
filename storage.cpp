@@ -51,13 +51,40 @@ bool Storage::begin()
     );
 
 
-    if (
-        !SD.begin(
-            SD_CS,
-            SPI,
-            4000000
-        )
-    )
+    // try the configured clock first, then slower ones
+    static const uint32_t speeds[3] = { SD_CLOCK_HZ, 10000000UL, 4000000UL };
+
+    bool sdOk = false;
+
+    for (int i = 0; i < 3 && !sdOk; i++)
+    {
+        uint32_t hz = speeds[i];
+
+        if (i > 0)
+        {
+            if (hz >= speeds[i - 1])
+            {
+                continue;                   // not slower than the last try
+            }
+
+            SD.end();
+        }
+
+        sdOk = SD.begin(SD_CS, SPI, hz);
+
+        if (sdOk)
+        {
+            _clockHz = hz;
+        }
+        else
+        {
+            Serial.print("SD failed at ");
+            Serial.print(hz / 1000000.0, 1);
+            Serial.println(" MHz");
+        }
+    }
+
+    if (!sdOk)
     {
         Serial.println(
             "SD FAILED!"
@@ -67,6 +94,10 @@ bool Storage::begin()
 
         return false;
     }
+
+    Serial.print("SD clock: ");
+    Serial.print(_clockHz / 1000000.0, 1);
+    Serial.println(" MHz");
 
 
     // =================================================
@@ -500,4 +531,41 @@ void Storage::listRecursive(
 
 
     root.close();
+}
+
+
+
+// ========================================================
+// FREE SPACE (cached for 20 seconds)
+// ========================================================
+
+bool Storage::getSpace(uint64_t& total, uint64_t& used, bool force)
+{
+    if (!_sdReady) {
+        total = 0;
+        used = 0;
+        return false;
+    }
+
+    unsigned long now = millis();
+
+    if (force || _spaceStamp == 0 || now - _spaceStamp > 20000UL) {
+        _spaceTotal = SD.totalBytes();
+        _spaceUsed  = SD.usedBytes();
+        _spaceStamp = now ? now : 1;
+    }
+
+    total = _spaceTotal;
+    used  = _spaceUsed;
+    return true;
+}
+
+void Storage::invalidateSpace()
+{
+    _spaceStamp = 0;
+}
+
+uint32_t Storage::clockHz()
+{
+    return _clockHz;
 }

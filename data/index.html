@@ -1,69 +1,182 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MAI Core Neural Interface</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#140e24">
+<title>MAI Core</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="ambient"></div>
-<header class="header">
-<div class="brand">
-<div class="core-icon">⚡</div>
-<div>
-<h1>MAI Core</h1>
-<p>Neural Assistant Interface</p>
-</div>
-</div>
-<div class="status">
-<span class="dot"></span>
-ONLINE
-</div>
+
+<header class="top">
+  <div class="brand">
+    <span class="logo">&#9670;</span>
+    <div><b>MAI Core</b><small id="ver">v-</small></div>
+  </div>
+  <div class="chips">
+    <span class="chip" id="chipConn"><i class="dot"></i><span>Connecting...</span></span>
+    <span class="chip hide-sm" id="chipHost">-</span>
+    <button class="icon-btn" id="btnToken" title="API token" hidden>&#128273;</button>
+  </div>
 </header>
-<main class="layout">
-<section class="core-panel">
-<div class="panel-title">CORE VISUAL</div>
-<div class="image-frame">
-<img id="coreImage" src="image6.png" alt="MAI Core">
-<div class="image-glow"></div>
-</div>
-<div class="core-name">MAI SYSTEM</div>
-</section>
-<section class="dashboard">
-<div class="card">
-<div class="card-title">📡 NETWORK</div>
-<div id="network" class="data">Loading...</div>
-</div>
-<div class="card">
-<div class="card-title">🧠 SYSTEM</div>
-<div id="system" class="data">Loading...</div>
-</div>
-<div class="card">
-<div class="card-title">🎞 MEDIA CONTROL</div>
-<div id="mediaList">Loading...</div>
-<button onclick="stopMedia()">⏹ Stop Media</button>
-</div>
-<div class="card control">
-<div class="card-title">🎛 CONTROL</div>
-<button onclick="led()">💡 Toggle LED</button>
-<button onclick="restart()">🔄 Restart Core</button>
-</div>
-<div class="card files">
-<div class="card-title">📁 MEMORY FILES</div>
-<div class="storage">Storage: <span id="storage">Loading...</span></div>
-<div id="files">Loading...</div>
-<div class="upload">
-<input type="file" id="uploadFile">
-<div class="upload-buttons">
-<button onclick="uploadFile()">⬆ Upload</button>
-<button onclick="updateFiles()">↻ Refresh</button>
-</div>
-</div>
-</div>
-</section>
+
+<main>
+
+  <section class="stats">
+    <div class="stat">
+      <span class="k">Uptime</span>
+      <span class="v" id="stUptime">-</span>
+      <span class="s" id="stChip">-</span>
+    </div>
+    <div class="stat">
+      <span class="k">Memory</span>
+      <span class="v" id="stRam">-</span>
+      <span class="s" id="stRamSub">-</span>
+      <div class="bar"><i id="barRam"></i></div>
+    </div>
+    <div class="stat">
+      <span class="k">Wi-Fi</span>
+      <span class="v" id="stWifi">-</span>
+      <span class="s" id="stWifiSub">-</span>
+    </div>
+    <div class="stat">
+      <span class="k">SD card</span>
+      <span class="v" id="stSd">-</span>
+      <span class="s" id="stSdSub">-</span>
+      <div class="bar"><i id="barSd"></i></div>
+    </div>
+  </section>
+
+  <div class="cols">
+
+    <section class="card" id="nowCard">
+      <h2>Now showing</h2>
+      <div class="now">
+        <div class="now-title" id="nowTitle">Idle</div>
+        <div class="now-sub" id="nowSub">The device is on its menu.</div>
+      </div>
+      <div class="row">
+        <button class="btn danger" id="btnStop">&#9209; Stop</button>
+      </div>
+
+      <h3>Slideshow</h3>
+      <div class="form">
+        <label>Show
+          <select id="ssType">
+            <option value="images">Images</option>
+            <option value="gifs">GIFs</option>
+          </select>
+        </label>
+        <label>Seconds per slide
+          <input id="ssInterval" type="number" min="2" max="3600" value="6">
+        </label>
+        <label class="check"><input id="ssShuffle" type="checkbox"> Shuffle</label>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="btnSlide">&#9654; Start slideshow</button>
+      </div>
+    </section>
+
+    <section class="card" id="controlCard">
+      <h2>Device</h2>
+
+      <div class="line" id="ledRow">
+        <span>LED</span>
+        <label class="switch"><input type="checkbox" id="ledToggle"><span></span></label>
+      </div>
+
+      <div class="line"><span>Home network</span><span class="mono" id="infoNet">-</span></div>
+      <div class="line"><span>Address</span><span class="mono" id="infoHost">-</span></div>
+      <div class="line"><span>Hotspot</span><span class="mono" id="infoAp">-</span></div>
+      <div class="line"><span>MAC</span><span class="mono" id="infoMac">-</span></div>
+
+      <div class="row">
+        <button class="btn" id="btnRefresh">&#8635; Refresh</button>
+        <button class="btn danger" id="btnRestart">&#9211; Restart</button>
+      </div>
+
+      <div id="audioBox" hidden>
+        <h3>Audio</h3>
+        <div class="now-sub" id="audioNow">Nothing playing</div>
+        <div class="line">
+          <span>Volume <b id="audioVolLabel">40</b></span>
+          <input type="range" id="audioVol" min="0" max="100" value="40">
+        </div>
+        <div class="bar"><i id="barAudio"></i></div>
+        <div class="row"><button class="btn" id="btnAudioStop">&#9209; Stop audio</button></div>
+      </div>
+    </section>
+
+  </div>
+
+  <section class="card" id="filesCard">
+    <div class="head">
+      <h2>Files</h2>
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-tab="images">Images</button>
+        <button class="tab" data-tab="gifs">GIFs</button>
+        <button class="tab" data-tab="audio" id="tabAudio" hidden>Audio</button>
+      </div>
+    </div>
+    <div class="toolbar">
+      <input type="search" id="search" placeholder="Search files...">
+      <span class="dim" id="fileCount">-</span>
+    </div>
+    <ul class="files" id="fileList"></ul>
+    <div class="row center">
+      <button class="btn" id="btnMore" hidden>Load more</button>
+    </div>
+  </section>
+
+  <section class="card" id="uploadCard">
+    <h2>Upload</h2>
+    <div class="drop" id="drop" tabindex="0">
+      <div class="drop-ico">&#8679;</div>
+      <div><b>Drop files here</b> or click to choose</div>
+      <div class="dim">Pictures (png, jpg, webp, bmp) and GIFs are converted for the screen in your browser.
+        Ready-made <code>.bin</code> files<span id="wavHint"> and <code>.wav</code> audio</span> are sent as they are.</div>
+      <input type="file" id="fileInput" multiple hidden>
+    </div>
+
+    <details class="opts">
+      <summary>Conversion options</summary>
+      <div class="form">
+        <label>Picture fit
+          <select id="optFit">
+            <option value="crop">Crop (fill the screen)</option>
+            <option value="fit">Fit (black bars)</option>
+            <option value="stretch">Stretch</option>
+          </select>
+        </label>
+        <label>Orientation
+          <select id="optOrient">
+            <option value="portrait">Portrait (128x160)</option>
+            <option value="cw">Landscape, rotated clockwise</option>
+            <option value="ccw">Landscape, rotated counter-clockwise</option>
+          </select>
+        </label>
+        <label>GIF: ms per frame on the device
+          <input type="number" id="optFrameMs" min="20" max="500" value="80">
+        </label>
+      </div>
+    </details>
+
+    <ul class="queue" id="queue"></ul>
+  </section>
+
 </main>
-<footer>MAI Core • ESP32 Embedded Intelligence</footer>
+
+<footer>MAI Core &middot; <span id="footVer"></span> &middot; <a href="/api/status" target="_blank" rel="noopener">API status</a></footer>
+
+<div class="toasts" id="toasts"></div>
+
+<dialog id="dlg">
+  <div class="dlg-head"><b id="dlgTitle">Preview</b><button class="icon-btn" id="dlgClose">&#10005;</button></div>
+  <canvas id="dlgCanvas" width="128" height="160"></canvas>
+  <div class="dim" id="dlgInfo"></div>
+</dialog>
+
 <script src="script.js"></script>
 </body>
 </html>

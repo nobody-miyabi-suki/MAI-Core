@@ -28,8 +28,17 @@
 // GIF frame size
 #define GIF_FRAME_SIZE 40960
 
-// Change if you want faster/slower GIF
+// Minimum milliseconds between GIF frames (can be set in config.h)
+#ifndef GIF_FRAME_DELAY
 #define GIF_FRAME_DELAY 40
+#endif
+
+// Frames and pictures are read and drawn in blocks of this many lines
+// (32 lines = 8 KB). One block = one SD read and one display window,
+// instead of one of each per line.
+#define CHUNK_LINES 32
+
+static uint16_t chunkBuf[128 * CHUNK_LINES];
 
 // Buffer must NOT be huge.
 // This keeps RAM usage low.
@@ -49,6 +58,8 @@ Media::Media()
 {
     playing = false;
     isGif = false;
+    currentFile[0] = '\0';
+    currentGif = false;
 
     fileSize = 0;
     frameSize = 0;
@@ -57,6 +68,11 @@ Media::Media()
 
     lastFrameTime = 0;
     frameDelay = GIF_FRAME_DELAY;
+
+    statFrames = 0;
+    statReadUs = 0;
+    statDrawUs = 0;
+    statStartMs = 0;
 }
 
 // =====================================================
@@ -93,6 +109,11 @@ void Media::closeFile()
     frameSize = 0;
     frameCount = 0;
     currentFrame = 0;
+
+    statFrames = 0;
+    statReadUs = 0;
+    statDrawUs = 0;
+    statStartMs = millis();
 }
 
 // =====================================================
@@ -107,6 +128,7 @@ void Media::stop()
     }
 
     closeFile();
+    currentFile[0] = '\0';
 
     display.fill(ST77XX_BLACK);
 }
@@ -118,6 +140,45 @@ void Media::stop()
 bool Media::isPlaying()
 {
     return playing;
+}
+
+const char* Media::currentPath()
+{
+    return currentFile;
+}
+
+bool Media::currentIsGif()
+{
+    return currentGif;
+}
+
+// public wrappers: same behavior as before, plus remembering the current file
+
+bool Media::showImage(const char* path)
+{
+    closeFile();                    // a GIF that is still playing must not draw over the picture
+    bool ok = showImageImpl(path);
+    if (ok && path) {
+        strncpy(currentFile, path, sizeof(currentFile) - 1);
+        currentFile[sizeof(currentFile) - 1] = '\0';
+        currentGif = false;
+    } else {
+        currentFile[0] = '\0';
+    }
+    return ok;
+}
+
+bool Media::playGIF(const char* path)
+{
+    bool ok = playGIFImpl(path);
+    if (ok && path) {
+        strncpy(currentFile, path, sizeof(currentFile) - 1);
+        currentFile[sizeof(currentFile) - 1] = '\0';
+        currentGif = true;
+    } else {
+        currentFile[0] = '\0';
+    }
+    return ok;
 }
 
 // =====================================================
@@ -147,7 +208,7 @@ uint16_t Media::read16(File &file)
 // => rotate to 128x160
 // =====================================================
 
-bool Media::showImage(const char* path)
+bool Media::showImageImpl(const char* path)
 {
     Serial.println();
     Serial.println("====================");
@@ -355,37 +416,19 @@ bool Media::showNormalImage(File &file)
     // Line buffer
     // -----------------------------------------------
 
-    uint16_t line[LINE_BUFFER_PIXELS];
-
-    for (int y = 0; y < IMAGE_H; y++)
+    for (int y = 0; y < IMAGE_H; y += CHUNK_LINES)
     {
-        // Read one complete 128 pixel line
-        size_t bytesRead =
-            file.read(
-                (uint8_t*)line,
-                IMAGE_W * 2
-            );
+        int lines = (IMAGE_H - y < CHUNK_LINES) ? (IMAGE_H - y) : CHUNK_LINES;
+        size_t want = (size_t)lines * IMAGE_W * 2;
 
-        if (bytesRead != IMAGE_W * 2)
+        // the converted files are already MSB first (bigEndian in pushImage)
+        if (file.read((uint8_t*)chunkBuf, want) != want)
         {
             Serial.println("IMAGE READ ERROR");
             return false;
         }
 
-        // -------------------------------------------
-        // RGB565
-        //
-        // bigEndian=true because the converted
-        // files are already MSB first.
-        // -------------------------------------------
-
-        display.pushImage(
-            0,
-            y,
-            IMAGE_W,
-            1,
-            line
-        );
+        display.pushImage(0, y, IMAGE_W, lines, chunkBuf);
     }
 
     Serial.println("NORMAL IMAGE DISPLAYED");
@@ -545,7 +588,7 @@ bool Media::showRotatedImage(File &file)
 // Every GIF frame remains 128x160.
 // =====================================================
 
-bool Media::playGIF(const char* path)
+bool Media::playGIFImpl(const char* path)
 {
     if (!path)
     {
@@ -693,29 +736,50 @@ bool Media::loadNextFrame()
 
 void Media::drawFrame(File &file)
 {
-    uint16_t line[IMAGE_W];
+    uint32_t readUs = 0;
+    uint32_t drawUs = 0;
 
-    for (int y = 0; y < IMAGE_H; y++)
+    for (int y = 0; y < IMAGE_H; y += CHUNK_LINES)
     {
-        size_t bytesRead =
-            file.read(
-                (uint8_t*)line,
-                IMAGE_W * 2
-            );
+        int lines = (IMAGE_H - y < CHUNK_LINES) ? (IMAGE_H - y) : CHUNK_LINES;
+        size_t want = (size_t)lines * IMAGE_W * 2;
 
-        if (bytesRead != IMAGE_W * 2)
+        uint32_t t0 = micros();
+        size_t got = file.read((uint8_t*)chunkBuf, want);
+        uint32_t t1 = micros();
+
+        if (got != want)
         {
-            Serial.println("GIF FRAME READ ERROR");
+            Serial.println("GIF FRAME READ ERROR (lower SD_CLOCK_HZ in config.h)");
             return;
         }
 
-        display.pushImage(
-            0,
-            y,
-            IMAGE_W,
-            1,
-            line
+        display.pushImage(0, y, IMAGE_W, lines, chunkBuf);
+        uint32_t t2 = micros();
+
+        readUs += t1 - t0;
+        drawUs += t2 - t1;
+    }
+
+    statReadUs += readUs;
+    statDrawUs += drawUs;
+    statFrames++;
+
+    if (statFrames >= 60)
+    {
+        unsigned long ms = millis() - statStartMs;
+
+        Serial.printf(
+            "GIF: %.1f fps  (SD read %lu ms + draw %lu ms per frame)\n",
+            statFrames * 1000.0f / (ms ? ms : 1),
+            (unsigned long)(statReadUs / statFrames / 1000),
+            (unsigned long)(statDrawUs / statFrames / 1000)
         );
+
+        statFrames = 0;
+        statReadUs = 0;
+        statDrawUs = 0;
+        statStartMs = millis();
     }
 }
 

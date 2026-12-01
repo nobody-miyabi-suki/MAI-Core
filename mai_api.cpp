@@ -4,11 +4,798 @@
 #include "mai_network.h"
 #include "media.h"
 #include "storage.h"
+#include "rotary_menu.h"
+#if MAI_ENABLE_AUDIO
+#include "audio.h"
+#endif
 #include <SD.h>
+#include <WiFi.h>
 
 MaiAPI api;
 
 MaiAPI::MaiAPI() : server(80) {}
+
+
+// =====================================================
+// HELPERS
+// =====================================================
+
+static String jsonEscape(const String& s)
+{
+    String o;
+    o.reserve(s.length() + 8);
+
+    for (size_t i = 0; i < s.length(); i++) {
+        char c = s[i];
+        switch (c) {
+            case '"':  o += "\\\""; break;
+            case '\\': o += "\\\\"; break;
+            case '\n': o += "\\n";  break;
+            case '\t': o += "\\t";  break;
+            default:
+                if ((uint8_t)c >= 0x20) o += c;
+                break;
+        }
+    }
+    return o;
+}
+
+static void sendJson(AsyncWebServerRequest* r, int code, const String& body)
+{
+    AsyncWebServerResponse* res = r->beginResponse(code, "application/json", body);
+    res->addHeader("Cache-Control", "no-store");
+    r->send(res);
+}
+
+static void sendError(AsyncWebServerRequest* r, int code, const char* msg)
+{
+    sendJson(r, code, String("{\"ok\":false,\"error\":\"") + jsonEscape(msg) + "\"}");
+}
+
+static void sendOk(AsyncWebServerRequest* r, const String& extra = "")
+{
+    String b = "{\"ok\":true";
+    if (extra.length()) {
+        b += ",";
+        b += extra;
+    }
+    b += "}";
+    sendJson(r, 200, b);
+}
+
+static String param(AsyncWebServerRequest* r, const char* name, const String& def = "")
+{
+    return r->hasParam(name) ? r->getParam(name)->value() : def;
+}
+
+static bool paramTrue(AsyncWebServerRequest* r, const char* name)
+{
+    String v = param(r, name);
+    v.toLowerCase();
+    return v == "1" || v == "true" || v == "on" || v == "yes";
+}
+
+// ---- optional token (secrets.h: MAI_API_TOKEN) ----
+
+static bool authRequired()
+{
+    return strlen(MAI_API_TOKEN) > 0;
+}
+
+static bool authorized(AsyncWebServerRequest* r)
+{
+    if (!authRequired()) return true;
+
+    String t;
+    if (r->hasHeader("X-Token"))               t = r->header("X-Token");
+    else if (r->hasParam("token"))             t = r->getParam("token")->value();
+    else if (r->hasParam("token", true))       t = r->getParam("token", true)->value();
+
+    return t.length() > 0 && t == MAI_API_TOKEN;
+}
+
+#define REQUIRE_AUTH(r) \
+    do { if (!authorized(r)) { sendError(r, 401, "unauthorized"); return; } } while (0)
+
+// ---- paths and names ----
+
+static bool safePath(const String& p)
+{
+    if (p.length() == 0 || p.length() > 95) return false;
+    if (p.indexOf("..") >= 0 || p.indexOf("//") >= 0 || p.indexOf('\\') >= 0) return false;
+    for (size_t i = 0; i < p.length(); i++) {
+        if ((uint8_t)p[i] < 0x20) return false;
+    }
+    return true;
+}
+
+// /media/images/x.bin is "directly in" /media/images
+static bool directlyIn(const String& p, const char* folder)
+{
+    String pre = String(folder) + "/";
+    return p.startsWith(pre) && p.length() > pre.length() && p.indexOf('/', pre.length()) < 0;
+}
+
+static bool endsWithNoCase(const String& s, const char* ext)
+{
+    String l = s;
+    l.toLowerCase();
+    return l.endsWith(ext);
+}
+
+static bool isShowable(const String& p)        // image or GIF .bin
+{
+    return (directlyIn(p, IMAGE_FOLDER) || directlyIn(p, GIF_FOLDER)) && endsWithNoCase(p, ".bin");
+}
+
+static bool isAudioFile(const String& p)
+{
+    return directlyIn(p, AUDIO_FOLDER) && endsWithNoCase(p, ".wav");
+}
+
+// letters, digits, space and _ - . ( ) ; max 47 characters (the menu limit)
+static bool validName(const String& n)
+{
+    if (n.length() == 0 || n.length() > 47) return false;
+    if (n[0] == '.' || n.indexOf("..") >= 0) return false;
+    char last = n[n.length() - 1];
+    if (last == ' ' || last == '.') return false;
+
+    for (size_t i = 0; i < n.length(); i++) {
+        char c = n[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                  c == ' ' || c == '_' || c == '-' || c == '.' || c == '(' || c == ')';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static String baseName(const char* full)
+{
+    const char* slash = strrchr(full, '/');
+    return String(slash ? slash + 1 : full);
+}
+
+static const char* folderAlias(const String& f)
+{
+    if (f == "images") return IMAGE_FOLDER;
+    if (f == "gifs")   return GIF_FOLDER;
+    if (f == "audio")  return AUDIO_FOLDER;
+    if (f == "root")   return "/";
+    return nullptr;
+}
+
+static const char* typeFor(const String& folder, const String& name)
+{
+    if (folder == IMAGE_FOLDER && endsWithNoCase(name, ".bin")) return "image";
+    if (folder == GIF_FOLDER   && endsWithNoCase(name, ".bin")) return "gif";
+    if (folder == AUDIO_FOLDER && endsWithNoCase(name, ".wav")) return "audio";
+    if (endsWithNoCase(name, ".html")) return "html";
+    if (endsWithNoCase(name, ".css"))  return "css";
+    if (endsWithNoCase(name, ".js"))   return "javascript";
+    if (endsWithNoCase(name, ".json")) return "json";
+    return "other";
+}
+
+static bool currentlyShown(const String& path)
+{
+    return path == media.currentPath();
+}
+
+#if MAI_LED_PIN >= 0
+static bool ledOn = false;
+#else
+static const bool ledOn = false;
+#endif
+
+
+// =====================================================
+// STATUS
+// =====================================================
+
+static String buildStatus()
+{
+    uint64_t total = 0, used = 0;
+    bool sd = storage.getSpace(total, used);
+
+    RotaryMenu::SlideInfo si = rotaryMenu.slideshowInfo();
+
+    String j;
+    j.reserve(1100);
+
+    j += "{\"ok\":true,\"name\":\"" MAI_NAME "\",\"version\":\"" MAI_VERSION "\"";
+    j += ",\"uptime\":" + String(systemInfo.uptime());
+    j += ",\"cpu\":" + String(systemInfo.cpuFreq());
+    j += ",\"chip\":\"" + jsonEscape(systemInfo.chipModel()) + "\"";
+    j += ",\"flashKB\":" + String(systemInfo.flashSize());
+
+    j += ",\"heap\":{\"free\":" + String(systemInfo.freeRAM());
+    j += ",\"min\":" + String(systemInfo.heapMinFree());
+    j += ",\"total\":" + String(systemInfo.heapTotal()) + "}";
+
+    j += ",\"wifi\":{\"connected\":" + String(network.connected() ? "true" : "false");
+    j += ",\"ssid\":\"" + jsonEscape(network.getSSID()) + "\"";
+    j += ",\"ip\":\"" + network.getIP() + "\"";
+    j += ",\"rssi\":" + String(network.getRSSI());
+    j += ",\"mac\":\"" + network.getMAC() + "\"";
+    j += ",\"host\":\"" + network.getHostname() + "\"}";
+
+    j += ",\"ap\":{\"ssid\":\"" AP_SSID "\",\"ip\":\"" + network.getAPIP() + "\"";
+    j += ",\"clients\":" + String(network.getAPClients()) + "}";
+
+    j += ",\"sd\":{\"ready\":" + String(sd ? "true" : "false");
+    j += ",\"clockHz\":" + String(storage.clockHz());
+    j += ",\"total\":" + String((unsigned long long)total);
+    j += ",\"used\":" + String((unsigned long long)used);
+    j += ",\"free\":" + String((unsigned long long)(total > used ? total - used : 0)) + "}";
+
+    j += ",\"screen\":\"" + String(rotaryMenu.screenName()) + "\"";
+
+    String cur = media.currentPath();
+    j += ",\"media\":{\"file\":\"" + jsonEscape(cur) + "\"";
+    j += ",\"kind\":\"" + String(cur.length() ? (media.currentIsGif() ? "gif" : "image") : "") + "\"";
+    j += ",\"playing\":" + String(media.isPlaying() ? "true" : "false") + "}";
+
+    j += ",\"slideshow\":{\"active\":" + String(si.active ? "true" : "false");
+    j += ",\"type\":\"" + String(si.gifs ? "gifs" : "images") + "\"";
+    j += ",\"interval\":" + String(si.intervalSec);
+    j += ",\"shuffle\":" + String(si.shuffle ? "true" : "false");
+    j += ",\"index\":" + String(si.index);
+    j += ",\"total\":" + String(si.total) + "}";
+
+#if MAI_ENABLE_AUDIO
+    bool ap = audio.isPlaying();
+    j += ",\"audio\":{\"playing\":" + String(ap ? "true" : "false");
+    j += ",\"file\":\"" + jsonEscape(ap ? audio.currentName() : "") + "\"";
+    j += ",\"volume\":" + String(audio.volume());
+    j += ",\"progress\":" + String(audio.progress());
+    j += ",\"underruns\":" + String(audio.underruns()) + "}";
+#endif
+
+    j += ",\"features\":{\"audio\":" + String(MAI_ENABLE_AUDIO ? "true" : "false");
+    j += ",\"led\":" + String(MAI_LED_PIN >= 0 ? "true" : "false");
+    j += ",\"maxItems\":" + String(MAX_MENU_ITEMS) + "}";
+
+    j += ",\"ledOn\":" + String(ledOn ? "true" : "false");
+    j += ",\"auth\":" + String(authRequired() ? "true" : "false");
+    j += "}";
+    return j;
+}
+
+static void handleStatus(AsyncWebServerRequest* request)
+{
+    sendJson(request, 200, buildStatus());
+}
+
+
+// =====================================================
+// FILES (paged, streamed)
+//
+// GET /api/files?folder=images|gifs|audio|root&offset=0&limit=100&q=text
+// =====================================================
+
+static void handleFiles(AsyncWebServerRequest* request)
+{
+    if (!storage.sdReady()) {
+        sendError(request, 503, "SD card not ready");
+        return;
+    }
+
+    String folder = param(request, "folder", "images");
+    const char* dirPath = folderAlias(folder);
+    if (!dirPath) {
+        sendError(request, 400, "unknown folder (images, gifs, audio, root)");
+        return;
+    }
+
+    int offset = param(request, "offset", "0").toInt();
+    int limit  = param(request, "limit", "100").toInt();
+    if (offset < 0) offset = 0;
+    if (limit < 1) limit = 1;
+    if (limit > 200) limit = 200;
+
+    String q = param(request, "q");
+    q.toLowerCase();
+
+    AsyncResponseStream* res = request->beginResponseStream("application/json");
+    res->addHeader("Cache-Control", "no-store");
+    res->print("{\"ok\":true,\"folder\":\"" + folder + "\",\"items\":[");
+
+    int total = 0;
+    int emitted = 0;
+    bool first = true;
+
+    File dir = SD.open(dirPath);
+    if (dir && dir.isDirectory()) {
+        File f = dir.openNextFile();
+        while (f) {
+            if (!f.isDirectory()) {
+                String name = baseName(f.name());
+
+                if (name.length() && name[0] != '.' && !name.endsWith(".part")) {
+                    bool match = true;
+                    if (q.length()) {
+                        String l = name;
+                        l.toLowerCase();
+                        match = l.indexOf(q) >= 0;
+                    }
+
+                    if (match) {
+                        if (total >= offset && emitted < limit) {
+                            String path = (String(dirPath) == "/") ? ("/" + name) : (String(dirPath) + "/" + name);
+                            if (!first) res->print(",");
+                            first = false;
+                            res->print("{\"name\":\"" + jsonEscape(name) + "\",\"path\":\"" + jsonEscape(path) +
+                                       "\",\"type\":\"" + typeFor(dirPath, name) +
+                                       "\",\"size\":" + String((unsigned long)f.size()) + "}");
+                            emitted++;
+                        }
+                        total++;
+                    }
+                }
+            }
+            f.close();
+            f = dir.openNextFile();
+        }
+    }
+    if (dir) dir.close();
+
+    res->print("],\"offset\":" + String(offset) + ",\"count\":" + String(emitted) +
+               ",\"total\":" + String(total) + ",\"more\":" + String((offset + emitted) < total ? "true" : "false") + "}");
+    request->send(res);
+}
+
+
+// =====================================================
+// DELETE / RENAME
+// =====================================================
+
+static bool audioIsUsing(const String& path)
+{
+#if MAI_ENABLE_AUDIO
+    return audio.isPlaying() && path == audio.currentPath();
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+static void handleDelete(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+
+    String file = param(request, "file");
+    file.trim();
+
+    if (!safePath(file) || !(isShowable(file) || isAudioFile(file))) {
+        sendError(request, 400, "unsupported path");
+        return;
+    }
+    if (!storage.sdReady()) { sendError(request, 503, "SD card not ready"); return; }
+    if (!SD.exists(file))   { sendError(request, 404, "file not found"); return; }
+
+    if (currentlyShown(file) || audioIsUsing(file)) {
+        sendError(request, 409, "file is in use, stop it first");
+        return;
+    }
+
+    if (!SD.remove(file)) {
+        sendError(request, 500, "could not delete");
+        return;
+    }
+
+    storage.invalidateSpace();
+    sendOk(request, "\"deleted\":\"" + jsonEscape(file) + "\"");
+}
+
+static void handleRename(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+
+    String from = param(request, "from");
+    String to   = param(request, "to");
+    from.trim();
+    to.trim();
+
+    if (!safePath(from) || !(isShowable(from) || isAudioFile(from))) {
+        sendError(request, 400, "unsupported path");
+        return;
+    }
+    if (!validName(to)) {
+        sendError(request, 400, "invalid new name (letters, digits, space, _ - . ( ) , max 47)");
+        return;
+    }
+
+    // keep the extension, so the file stays in its type
+    int dot = from.lastIndexOf('.');
+    String ext = from.substring(dot);
+    if (!endsWithNoCase(to, ext.c_str())) {
+        to += ext;
+        if (!validName(to)) { sendError(request, 400, "invalid new name"); return; }
+    }
+
+    int slash = from.lastIndexOf('/');
+    String dest = from.substring(0, slash + 1) + to;
+
+    if (!storage.sdReady())  { sendError(request, 503, "SD card not ready"); return; }
+    if (!SD.exists(from))    { sendError(request, 404, "file not found"); return; }
+    if (SD.exists(dest))     { sendError(request, 409, "a file with that name already exists"); return; }
+    if (currentlyShown(from) || audioIsUsing(from)) {
+        sendError(request, 409, "file is in use, stop it first");
+        return;
+    }
+
+    if (!SD.rename(from, dest)) {
+        sendError(request, 500, "could not rename");
+        return;
+    }
+
+    sendOk(request, "\"path\":\"" + jsonEscape(dest) + "\"");
+}
+
+
+// =====================================================
+// MEDIA / SLIDESHOW (queued: the screen is driven from loop())
+// =====================================================
+
+static void handleMediaPlay(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+
+    String file = param(request, "file");
+    file.trim();
+
+    if (!safePath(file) || !isShowable(file)) {
+        sendError(request, 400, "unsupported path (use /media/images or /media/gifs .bin files)");
+        return;
+    }
+    if (!storage.sdReady()) { sendError(request, 503, "SD card not ready"); return; }
+    if (!SD.exists(file))   { sendError(request, 404, "file not found"); return; }
+
+    rotaryMenu.requestPlay(file.c_str());
+    sendOk(request, "\"status\":\"queued\"");
+}
+
+static void handleMediaStop(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+    rotaryMenu.requestStop();
+    sendOk(request, "\"status\":\"stop queued\"");
+}
+
+static void handleMediaStatus(AsyncWebServerRequest* request)
+{
+    String cur = media.currentPath();
+    String j = "{\"ok\":true,\"screen\":\"" + String(rotaryMenu.screenName()) + "\"";
+    j += ",\"file\":\"" + jsonEscape(cur) + "\"";
+    j += ",\"kind\":\"" + String(cur.length() ? (media.currentIsGif() ? "gif" : "image") : "") + "\"";
+    j += ",\"playing\":" + String(media.isPlaying() ? "true" : "false") + "}";
+    sendJson(request, 200, j);
+}
+
+static void handleSlideshowStart(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+
+    if (!storage.sdReady()) { sendError(request, 503, "SD card not ready"); return; }
+
+    String type = param(request, "type", "images");
+    if (type != "images" && type != "gifs") {
+        sendError(request, 400, "type must be images or gifs");
+        return;
+    }
+
+    int interval = param(request, "interval", String(SLIDESHOW_DEFAULT_SEC)).toInt();
+    if (interval < 2) interval = 2;
+    if (interval > 3600) interval = 3600;
+
+    bool shuffle = paramTrue(request, "shuffle");
+
+    rotaryMenu.requestSlideshow(type == "gifs", (uint16_t)interval, shuffle);
+    sendOk(request, "\"status\":\"queued\",\"type\":\"" + type + "\",\"interval\":" + String(interval) +
+                    ",\"shuffle\":" + String(shuffle ? "true" : "false"));
+}
+
+
+// =====================================================
+// LED / RESTART
+// =====================================================
+
+static void handleLed(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+
+#if MAI_LED_PIN >= 0
+    String state = param(request, "state", "toggle");
+    state.toLowerCase();
+
+    if (state == "on" || state == "1")       ledOn = true;
+    else if (state == "off" || state == "0") ledOn = false;
+    else                                     ledOn = !ledOn;
+
+    digitalWrite(MAI_LED_PIN, ledOn ? HIGH : LOW);
+    sendOk(request, "\"led\":" + String(ledOn ? "true" : "false"));
+#else
+    sendError(request, 501, "no LED configured (MAI_LED_PIN)");
+#endif
+}
+
+static void handleRestart(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+    sendOk(request, "\"status\":\"restarting\"");
+    rotaryMenu.requestRestart();
+}
+
+
+// =====================================================
+// AUDIO (needs MAI_ENABLE_AUDIO 1)
+// =====================================================
+
+static void handleAudioPlay(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+#if MAI_ENABLE_AUDIO
+    String file = param(request, "file");
+    file.trim();
+    if (!safePath(file) || !isAudioFile(file)) {
+        sendError(request, 400, "unsupported path (use /media/audio .wav files)");
+        return;
+    }
+    if (!SD.exists(file)) { sendError(request, 404, "file not found"); return; }
+    audio.requestPlay(file.c_str());
+    sendOk(request, "\"status\":\"audio requested\"");
+#else
+    sendError(request, 501, "audio is disabled in this firmware (MAI_ENABLE_AUDIO)");
+#endif
+}
+
+static void handleAudioStop(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+#if MAI_ENABLE_AUDIO
+    audio.requestStop();
+    sendOk(request, "\"status\":\"audio stop requested\"");
+#else
+    sendError(request, 501, "audio is disabled in this firmware (MAI_ENABLE_AUDIO)");
+#endif
+}
+
+static void handleAudioVolume(AsyncWebServerRequest* request)
+{
+    REQUIRE_AUTH(request);
+#if MAI_ENABLE_AUDIO
+    if (!request->hasParam("value")) { sendError(request, 400, "missing value"); return; }
+    int v = request->getParam("value")->value().toInt();
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    audio.setVolume((uint8_t)v);
+    sendOk(request, "\"volume\":" + String(v));
+#else
+    sendError(request, 501, "audio is disabled in this firmware (MAI_ENABLE_AUDIO)");
+#endif
+}
+
+static void handleAudioStatus(AsyncWebServerRequest* request)
+{
+#if MAI_ENABLE_AUDIO
+    bool playing = audio.isPlaying();
+    String j = "{\"ok\":true,\"playing\":" + String(playing ? "true" : "false");
+    j += ",\"file\":\"" + jsonEscape(playing ? audio.currentName() : "") + "\"";
+    j += ",\"volume\":" + String(audio.volume());
+    j += ",\"progress\":" + String(audio.progress());
+    j += ",\"rate\":" + String(audio.sampleRate());
+    j += ",\"underruns\":" + String(audio.underruns()) + "}";
+    sendJson(request, 200, j);
+#else
+    sendError(request, 501, "audio is disabled in this firmware (MAI_ENABLE_AUDIO)");
+#endif
+}
+
+
+// =====================================================
+// LEGACY ENDPOINTS (kept for older scripts)
+// =====================================================
+
+static void handleSystem(AsyncWebServerRequest* request)
+{
+    String j = "{";
+    j += "\"name\":\"" MAI_NAME "\",";
+    j += "\"version\":\"" MAI_VERSION "\",";
+    j += "\"cpu\":" + String(systemInfo.cpuFreq()) + ",";
+    j += "\"ram\":" + String(systemInfo.freeRAM()) + ",";
+    j += "\"flash\":" + String(systemInfo.flashSize()) + ",";
+    j += "\"uptime\":" + String(systemInfo.uptime());
+    j += "}";
+    sendJson(request, 200, j);
+}
+
+static void handleNetwork(AsyncWebServerRequest* request)
+{
+    String j = "{";
+    j += "\"ssid\":\"" + jsonEscape(network.getSSID()) + "\",";
+    j += "\"ip\":\"" + network.getIP() + "\",";
+    j += "\"rssi\":" + String(network.getRSSI());
+    j += "}";
+    sendJson(request, 200, j);
+}
+
+static void handleStorage(AsyncWebServerRequest* request)
+{
+    uint64_t total = 0, used = 0;
+    bool ready = storage.getSpace(total, used, paramTrue(request, "refresh"));
+
+    String j = "{";
+    j += "\"ready\":" + String(ready ? "true" : "false") + ",";
+    j += "\"total\":" + String((unsigned long long)total) + ",";
+    j += "\"used\":" + String((unsigned long long)used) + ",";
+    j += "\"free\":" + String((unsigned long long)(total > used ? total - used : 0));
+    j += "}";
+    sendJson(request, 200, j);
+}
+
+
+// =====================================================
+// UPLOAD
+//
+// POST /api/upload   multipart form, fields: folder (optional, first), file
+//   .bin -> /media/images (default) or /media/gifs
+//   .wav -> /media/audio
+// The file is written as NAME.part and renamed when it is complete, so an
+// interrupted upload never replaces a good file.
+// =====================================================
+
+static bool uploadLooksValid(const String& finalPath, size_t size)
+{
+    if (directlyIn(finalPath, IMAGE_FOLDER)) {
+        return size == 40960 || size == 40964;
+    }
+    if (directlyIn(finalPath, GIF_FOLDER)) {
+        return size >= 40960 && (size % 40960) == 0;
+    }
+    if (directlyIn(finalPath, AUDIO_FOLDER)) {
+        if (size < 48) return false;
+        File f = SD.open(finalPath + ".part", FILE_READ);
+        if (!f) return false;
+        char h[4] = {0, 0, 0, 0};
+        f.read((uint8_t*)h, 4);
+        f.close();
+        return memcmp(h, "RIFF", 4) == 0;
+    }
+    return false;
+}
+
+static void handleUploadChunk(AsyncWebServerRequest* request, String filename,
+                              size_t index, uint8_t* data, size_t len, bool final)
+{
+    if (!index) {
+        if (!authorized(request)) { sendError(request, 401, "unauthorized"); return; }
+        if (!storage.sdReady())   { sendError(request, 503, "SD card not ready"); return; }
+
+        if (!validName(filename)) {
+            sendError(request, 400, "invalid file name (letters, digits, space, _ - . ( ) , max 47)");
+            return;
+        }
+
+        bool isBin = endsWithNoCase(filename, ".bin");
+        bool isWav = endsWithNoCase(filename, ".wav");
+
+        if (!isBin && !isWav) {
+            sendError(request, 400, "only .bin (images, GIFs) and .wav (audio) files are accepted");
+            return;
+        }
+        if (isWav && !MAI_ENABLE_AUDIO) {
+            sendError(request, 400, "audio is disabled in this firmware");
+            return;
+        }
+
+        String folder = isWav ? String(AUDIO_FOLDER) : String(IMAGE_FOLDER);
+        if (request->hasParam("folder", true)) {
+            folder = request->getParam("folder", true)->value();
+        }
+
+        if (folder != IMAGE_FOLDER && folder != GIF_FOLDER && folder != AUDIO_FOLDER) {
+            sendError(request, 403, "folder must be /media/images, /media/gifs or /media/audio");
+            return;
+        }
+        if ((folder == AUDIO_FOLDER) != isWav) {
+            sendError(request, 400, "audio goes in /media/audio, pictures in /media/images or /media/gifs");
+            return;
+        }
+
+        // enough room? (Content-Length is a little bigger than the file)
+        uint64_t total = 0, used = 0;
+        storage.getSpace(total, used, true);
+        uint64_t freeBytes = total > used ? total - used : 0;
+        if ((uint64_t)request->contentLength() > freeBytes) {
+            sendError(request, 507, "not enough space on the SD card");
+            return;
+        }
+
+        if (!SD.exists(MEDIA_FOLDER)) SD.mkdir(MEDIA_FOLDER);
+        if (!SD.exists(folder))       SD.mkdir(folder);
+
+        String tmpPath = folder + "/" + filename + ".part";
+        if (SD.exists(tmpPath)) SD.remove(tmpPath);
+
+        File f = SD.open(tmpPath, FILE_WRITE);
+        if (!f) {
+            Serial.printf("UPLOAD: cannot create %s\n", tmpPath.c_str());
+            sendError(request, 500, "cannot create file");
+            return;
+        }
+
+        request->_tempFile = f;
+        Serial.printf("UPLOAD start: %s\n", tmpPath.c_str());
+    }
+
+    if (!request->_tempFile) return;          // an error was already sent
+
+    if (len > 0) {
+        size_t written = request->_tempFile.write(data, len);
+        if (written != len) {
+            String tmp = request->_tempFile.path();
+            request->_tempFile.close();
+            request->_tempFile = File();
+            SD.remove(tmp);
+            storage.invalidateSpace();
+            sendError(request, 507, "write failed (SD card full?)");
+            return;
+        }
+    }
+
+    if (final) {
+        String tmp = request->_tempFile.path();
+        size_t size = index + len;
+
+        request->_tempFile.close();
+        request->_tempFile = File();
+
+        String finalPath = tmp.substring(0, tmp.length() - 5);       // strip ".part"
+
+        if (!uploadLooksValid(finalPath, size)) {
+            SD.remove(tmp);
+            storage.invalidateSpace();
+            sendError(request, 422, "file is not valid for that folder (images are 40960/40964 bytes, GIFs a multiple of 40960, audio a WAV)");
+            return;
+        }
+
+        if (currentlyShown(finalPath) || audioIsUsing(finalPath)) {
+            SD.remove(tmp);
+            sendError(request, 409, "that file is in use, stop it first");
+            return;
+        }
+
+        if (SD.exists(finalPath)) SD.remove(finalPath);
+
+        if (!SD.rename(tmp, finalPath)) {
+            SD.remove(tmp);
+            sendError(request, 500, "could not save the file");
+            return;
+        }
+
+        storage.invalidateSpace();
+        Serial.printf("UPLOAD done: %s (%u bytes)\n", finalPath.c_str(), (unsigned)size);
+
+        sendOk(request, "\"status\":\"success\",\"path\":\"" + jsonEscape(finalPath) + "\",\"size\":" + String((unsigned)size));
+    }
+}
+
+
+// =====================================================
+// STATIC FILES (the dashboard lives on the SD card root)
+// =====================================================
+
+static const char FALLBACK_PAGE[] PROGMEM =
+    "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    "<title>MAI Core</title></head>"
+    "<body style=\"font-family:system-ui,sans-serif;background:#140e24;color:#ece4ff;padding:2rem;line-height:1.5\">"
+    "<h1 style=\"color:#b48cff\">MAI Core</h1>"
+    "<p>The dashboard files are not on the SD card yet.</p>"
+    "<p>Copy <b>index.html</b>, <b>style.css</b> and <b>script.js</b> from the project's "
+    "<code>data</code> folder to the <b>root</b> of the SD card, then reload this page.</p>"
+    "<p><a style=\"color:#b48cff\" href=\"/api/status\">/api/status</a> works already.</p>"
+    "</body></html>";
 
 String MaiAPI::getContentType(const String& path)
 {
@@ -22,7 +809,6 @@ String MaiAPI::getContentType(const String& path)
     if (path.endsWith(".svg"))  return "image/svg+xml";
     if (path.endsWith(".ico"))  return "image/x-icon";
     if (path.endsWith(".txt"))  return "text/plain";
-    if (path.endsWith(".bin"))  return "application/octet-stream";
     return "application/octet-stream";
 }
 
@@ -30,62 +816,32 @@ void MaiAPI::handleStaticFile(AsyncWebServerRequest* request)
 {
     String path = request->url();
     if (path == "/") path = "/index.html";
-    if (path.indexOf("..") >= 0) {
+
+    if (path.indexOf("..") >= 0 || path.indexOf("/.") >= 0) {
         request->send(403, "text/plain", "Forbidden");
         return;
     }
-    Serial.print("STATIC: ");
-    Serial.println(path);
+
     if (storage.sdReady() && SD.exists(path)) {
-        String contentType = getContentType(path);
-        AsyncWebServerResponse* response = request->beginResponse(SD, path, contentType);
-        response->addHeader("Cache-Control", "no-cache");
+        AsyncWebServerResponse* response = request->beginResponse(SD, path, getContentType(path));
+        bool app = path.endsWith(".html") || path.endsWith(".css") || path.endsWith(".js");
+        response->addHeader("Cache-Control", app ? "no-cache" : "max-age=60");
         request->send(response);
         return;
     }
-    Serial.println("STATIC FILE NOT FOUND");
+
+    if (path == "/index.html") {
+        request->send(200, "text/html", FALLBACK_PAGE);
+        return;
+    }
+
     request->send(404, "text/plain", "File Not Found");
 }
 
-void MaiAPI::appendFilesRecursive(String& json, bool& first, const char* folder)
-{
-    if (!storage.sdReady()) return;
-    File root = SD.open(folder);
-    if (!root) return;
-    if (!root.isDirectory()) { root.close(); return; }
-    File file = root.openNextFile();
-    while (file) {
-        String name = file.name();
-        if (file.isDirectory()) {
-            String subPath = name;
-            file.close();
-            appendFilesRecursive(json, first, subPath.c_str());
-            file = root.openNextFile();
-            continue;
-        }
-        String cleanName = name.substring(name.lastIndexOf("/") + 1);
-        String type = "other";
-        if (name.startsWith("/media/gifs/")) {
-            if (cleanName.endsWith(".bin")) type = "gif";
-        } else if (name.startsWith("/media/images/")) {
-            if (cleanName.endsWith(".bin")) type = "image";
-        } else if (cleanName.endsWith(".html")) type = "html";
-        else if (cleanName.endsWith(".css")) type = "css";
-        else if (cleanName.endsWith(".js")) type = "javascript";
-        else if (cleanName.endsWith(".json")) type = "json";
-        if (!first) json += ",";
-        first = false;
-        json += "{";
-        json += "\"name\":\"" + cleanName + "\",";
-        json += "\"path\":\"" + name + "\",";
-        json += "\"type\":\"" + type + "\",";
-        json += "\"size\":" + String((unsigned long long)file.size());
-        json += "}";
-        file.close();
-        file = root.openNextFile();
-    }
-    root.close();
-}
+
+// =====================================================
+// BEGIN
+// =====================================================
 
 void MaiAPI::begin()
 {
@@ -94,186 +850,50 @@ void MaiAPI::begin()
     Serial.println("WEB API INIT");
     Serial.println("====================");
 
-    // ... (media play, system, network, storage, files endpoints – بدون تغییر) ...
-    // =================================================
-    // MEDIA PLAY
-    // =================================================
-    server.on("/api/media/play", HTTP_GET, [](AsyncWebServerRequest* request) {
-        Serial.println("PLAY ROUTE HIT");
-        if (!request->hasParam("file")) {
-            request->send(400, "application/json", "{\"error\":\"missing file\"}");
-            return;
-        }
-        String file = request->getParam("file")->value();
-        file.trim();
-        if (file.indexOf("..") >= 0) {
-            request->send(403, "application/json", "{\"error\":\"forbidden\"}");
-            return;
-        }
-        if (!file.startsWith("/media/images/") && !file.startsWith("/media/gifs/")) {
-            request->send(400, "application/json", "{\"error\":\"unsupported path\"}");
-            return;
-        }
-        if (!storage.exists(file.c_str())) {
-            request->send(404, "application/json", "{\"error\":\"file not found\"}");
-            return;
-        }
-        bool result = false;
-        if (file.startsWith("/media/gifs/")) {
-            result = media.playGIF(file.c_str());
-            request->send(result ? 200 : 500, "application/json",
-                         result ? "{\"status\":\"gif started\"}" : "{\"error\":\"gif failed\"}");
-        } else {
-            result = media.showImage(file.c_str());
-            request->send(result ? 200 : 500, "application/json",
-                         result ? "{\"status\":\"image displayed\"}" : "{\"error\":\"image failed\"}");
-        }
-    });
+#if MAI_LED_PIN >= 0
+    pinMode(MAI_LED_PIN, OUTPUT);
+    digitalWrite(MAI_LED_PIN, LOW);
+#endif
 
-    server.on("/api/system", HTTP_GET, [](AsyncWebServerRequest* request) {
-        String json = "{";
-        json += "\"name\":\"" + String(MAI_NAME) + "\",";
-        json += "\"version\":\"" + String(MAI_VERSION) + "\",";
-        json += "\"cpu\":" + String(systemInfo.cpuFreq()) + ",";
-        json += "\"ram\":" + String(systemInfo.freeRAM()) + ",";
-        json += "\"flash\":" + String(systemInfo.flashSize()) + ",";
-        json += "\"uptime\":" + String(systemInfo.uptime());
-        json += "}";
-        request->send(200, "application/json", json);
-    });
+    // ---- status / info ----
+    server.on("/api/status",  HTTP_GET, handleStatus);
+    server.on("/api/system",  HTTP_GET, handleSystem);
+    server.on("/api/network", HTTP_GET, handleNetwork);
+    server.on("/api/storage", HTTP_GET, handleStorage);
 
-    server.on("/api/network", HTTP_GET, [](AsyncWebServerRequest* request) {
-        String json = "{";
-        json += "\"ssid\":\"" + network.getSSID() + "\",";
-        json += "\"ip\":\"" + network.getIP() + "\",";
-        json += "\"rssi\":" + String(network.getRSSI());
-        json += "}";
-        request->send(200, "application/json", json);
-    });
+    // ---- files ----
+    server.on("/api/files",  HTTP_GET, handleFiles);
+    server.on("/api/delete", HTTP_GET | HTTP_POST | HTTP_DELETE, handleDelete);
+    server.on("/api/rename", HTTP_GET | HTTP_POST, handleRename);
 
-    server.on("/api/storage", HTTP_GET, [](AsyncWebServerRequest* request) {
-        uint64_t total = 0, used = 0;
-        if (storage.sdReady()) {
-            total = SD.totalBytes();
-            used = SD.usedBytes();
-        }
-        String json = "{";
-        json += "\"ready\":" + String(storage.sdReady() ? "true" : "false") + ",";
-        json += "\"total\":" + String((unsigned long long)total) + ",";
-        json += "\"used\":" + String((unsigned long long)used) + ",";
-        json += "\"free\":" + String((unsigned long long)(total - used));
-        json += "}";
-        request->send(200, "application/json", json);
-    });
+    // ---- screen ----
+    server.on("/api/media/play",       HTTP_GET, handleMediaPlay);
+    server.on("/api/media/stop",       HTTP_GET, handleMediaStop);
+    server.on("/api/media/status",     HTTP_GET, handleMediaStatus);
+    server.on("/api/slideshow/start",  HTTP_GET, handleSlideshowStart);
+    server.on("/api/slideshow/stop",   HTTP_GET, handleMediaStop);
 
-    server.on("/api/files", HTTP_GET, [](AsyncWebServerRequest* request) {
-        if (!storage.sdReady()) {
-            request->send(500, "application/json", "{\"error\":\"SD unavailable\"}");
-            return;
-        }
-        String json = "[";
-        bool first = true;
-        api.appendFilesRecursive(json, first, "/");
-        json += "]";
-        request->send(200, "application/json", json);
-    });
+    // ---- device ----
+    server.on("/api/led",     HTTP_GET, handleLed);
+    server.on("/api/restart", HTTP_GET | HTTP_POST, handleRestart);
 
-    // =====================================================
-    // UPLOAD FORM PAGE (redirect)
-    // =====================================================
+    // ---- audio ----
+    server.on("/api/audio/play",   HTTP_GET, handleAudioPlay);
+    server.on("/api/audio/stop",   HTTP_GET, handleAudioStop);
+    server.on("/api/audio/volume", HTTP_GET, handleAudioVolume);
+    server.on("/api/audio/status", HTTP_GET, handleAudioStatus);
+
+    // ---- upload ----
     server.on("/upload", HTTP_GET, [](AsyncWebServerRequest* request) {
         request->redirect("/index.html");
     });
 
-    // =====================================================
-    // FILE UPLOAD HANDLER (FULLY FIXED)
-    // =====================================================
     server.on("/api/upload", HTTP_POST,
-        // onRequest - خالی (همه‌ی پاسخ‌ها در upload handler داده می‌شوند)
-        [](AsyncWebServerRequest* request) {},
-
-        // upload handler
-        [](AsyncWebServerRequest* request, String filename, size_t index, uint8_t* data, size_t len, bool final) {
-            // چک امنیتی نام فایل
-            if (filename.indexOf('/') >= 0 || filename.indexOf("..") >= 0) {
-                if (!index) {
-                    request->send(403, "application/json", "{\"error\":\"Invalid filename\"}");
-                }
-                return;
-            }
-
-            if (!index) {
-                // ===== شروع فایل جدید =====
-                // بررسی آماده بودن SD
-                if (!storage.sdReady()) {
-                    request->send(500, "application/json", "{\"error\":\"SD card not ready\"}");
-                    return;
-                }
-
-                // دریافت پوشه از پارامتر POST
-                String folder = "/media/images"; // پیش‌فرض
-                if (request->hasParam("folder", true)) {
-                    folder = request->getParam("folder", true)->value();
-                }
-
-                // فقط اجازه‌ی آپلود در /media/
-                if (!folder.startsWith("/media/")) {
-                    request->send(403, "application/json", "{\"error\":\"Forbidden path\"}");
-                    return;
-                }
-
-                // ساخت پوشه در صورت عدم وجود
-                if (!SD.exists(folder)) {
-                    SD.mkdir(folder);
-                }
-
-                String fullPath = folder + "/" + filename;
-                // اگر فایل وجود داشت، بازنویسی شود
-                if (SD.exists(fullPath)) {
-                    SD.remove(fullPath);
-                }
-
-                // باز کردن فایل برای نوشتن
-                File f = SD.open(fullPath, FILE_WRITE);
-                if (!f) {
-                    Serial.printf("ERROR: Cannot create file %s\n", fullPath.c_str());
-                    request->send(500, "application/json", "{\"error\":\"Cannot create file\"}");
-                    return;
-                }
-                request->_tempFile = f; // ذخیره‌سازی شیء File
-                Serial.printf("Upload started: %s\n", fullPath.c_str());
-            }
-
-            // نوشتن chunk (اگر فایل باز باشد)
-            if (request->_tempFile) {
-                request->_tempFile.write(data, len);
-            } else {
-                // فایل باز نشده – احتمالاً خطا در index==0 رخ داده و پاسخ ارسال شده
-                if (final) {
-                    // اطمینان از اینکه پاسخی ارسال نشده (فقط در صورت عدم ارسال قبلی)
-                    // ولی چون _tempFile خالی است، خطا قبلاً مدیریت شده، پس کاری نمی‌کنیم.
-                }
-                return;
-            }
-
-            if (final) {
-                // پایان فایل
-                if (request->_tempFile) {
-                    request->_tempFile.close();
-                    request->_tempFile = File(); // خالی کردن
-                    request->send(200, "application/json", "{\"status\":\"success\",\"message\":\"File uploaded\"}");
-                    Serial.println("Upload completed.");
-                } else {
-                    // نباید به اینجا برسیم، اما اگر رسید پاسخ خطا بده
-                    request->send(500, "application/json", "{\"error\":\"Unexpected error\"}");
-                }
-            }
-        }
+        [](AsyncWebServerRequest* request) {},      // answers are sent from the chunk handler
+        handleUploadChunk
     );
 
-    // =================================================
-    // STATIC FILES (catch-all)
-    // =================================================
+    // ---- static files (catch-all) ----
     server.onNotFound([this](AsyncWebServerRequest* request) {
         handleStaticFile(request);
     });

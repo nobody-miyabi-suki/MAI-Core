@@ -23,6 +23,10 @@ public:
 
     bool isPlaying();
 
+    // what is on the screen now ("" when nothing / stopped)
+    const char* currentPath();
+    bool currentIsGif();
+
 private:
 
     File mediaFile;
@@ -38,9 +42,21 @@ private:
     unsigned long lastFrameTime;
     unsigned long frameDelay;
 
+    // speed statistics (printed to the serial monitor every 60 frames)
+    uint32_t      statFrames;
+    uint32_t      statReadUs;
+    uint32_t      statDrawUs;
+    unsigned long statStartMs;
+
     // -------------------------------------------------
     // IMAGE
     // -------------------------------------------------
+
+    bool showImageImpl(const char* path);
+    bool playGIFImpl(const char* path);
+
+    char currentFile[96];
+    bool currentGif;
 
     bool showNormalImage(File &file);
 
