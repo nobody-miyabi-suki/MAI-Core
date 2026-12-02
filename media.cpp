@@ -49,6 +49,7 @@ static uint16_t chunkBuf[128 * CHUNK_LINES];
 // =====================================================
 
 Media media;
+SemaphoreHandle_t mediaMutex;
 
 // =====================================================
 // CONSTRUCTOR
@@ -88,6 +89,8 @@ void Media::begin()
     Serial.println("====================");
 
     playing = false;
+
+    mediaMutex = xSemaphoreCreateMutex();
 
     Serial.println("Media Ready");
 }
@@ -219,7 +222,9 @@ bool Media::showImageImpl(const char* path)
     Serial.print("PATH: ");
     Serial.println(path);
 
+    xSemaphoreTake(mediaMutex, portMAX_DELAY);
     File file = SD.open(path, FILE_READ);
+    xSemaphoreGive(mediaMutex);
 
     if (!file)
     {
@@ -610,11 +615,13 @@ bool Media::playGIFImpl(const char* path)
     // OPEN
     // -------------------------------------------------
 
+    xSemaphoreTake(mediaMutex, portMAX_DELAY);
     mediaFile =
         SD.open(
             path,
             FILE_READ
         );
+    xSemaphoreGive(mediaMutex);
 
     if (!mediaFile)
     {
@@ -665,8 +672,11 @@ bool Media::playGIFImpl(const char* path)
     // ---- per-file GIF speed from sidecar .meta file ----
     String metaPath =
         String(path) + ".meta";
+
+    xSemaphoreTake(mediaMutex, portMAX_DELAY);
     File metaFile =
         SD.open(metaPath, FILE_READ);
+    xSemaphoreGive(mediaMutex);
     if (metaFile) {
         String meta =
             metaFile.readString();
@@ -829,8 +839,11 @@ void Media::drawFrame(File &file)
 bool Media::showLiveFrame(const uint8_t* data, size_t len)
 {
     if (!data || len < IMAGE_SIZE)
-    {        return false;    }
+    {
+        return false;
+    }
 
+    xSemaphoreTake(mediaMutex, portMAX_DELAY);
     closeFile();
 
     Serial.println();
@@ -858,6 +871,7 @@ bool Media::showLiveFrame(const uint8_t* data, size_t len)
     playing = false;
 
     Serial.println("LIVE FRAME DRAWN");
+    xSemaphoreGive(mediaMutex);
     return true;
 }
 

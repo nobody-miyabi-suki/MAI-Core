@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <FS.h>
 #include <SD.h>
+#include <freertos/semphr.h>
 
 class Media
 {
@@ -89,5 +90,6 @@ private:
 };
 
 extern Media media;
+extern SemaphoreHandle_t mediaMutex;
 
 #endif

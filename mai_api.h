@@ -8,7 +8,7 @@ class MaiAPI
 {
 private:
 
-    AsyncWebServer server;
+    AsyncWebServer* server;
 
     String getContentType(
         const String& path

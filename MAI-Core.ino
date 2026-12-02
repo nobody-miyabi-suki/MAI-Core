@@ -1,3 +1,4 @@
+#include <esp_ota_ops.h>
 #include <Arduino.h>
 #include <SD.h>
 
@@ -18,6 +19,10 @@ void setup()
 {
     Serial.begin(115200);
     delay(500);
+
+    const esp_partition_t* r = esp_ota_get_running_partition();
+    const esp_partition_t* n = esp_ota_get_next_update_partition(NULL);
+    Serial.printf("RUN: %s  NEXT_OTA: %s\n", r ? r->label : "null", n ? n->label : "NULL");
 
     Serial.println();
     Serial.println("====================");

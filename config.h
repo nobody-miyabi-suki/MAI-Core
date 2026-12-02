@@ -92,7 +92,7 @@
 // ROTARY_DEBOUNCE_US ignores contact bounce (microseconds). Lower it (e.g. 800)
 // if fast turns skip steps; raise it (e.g. 4000) if one click gives 2 steps.
 // Set ROTARY_REVERSED to 1 to flip the direction.
-#define ROTARY_DEBOUNCE_US          2000
+#define ROTARY_DEBOUNCE_US          4000
 #define ROTARY_REVERSED             0
 
 
@@ -118,20 +118,20 @@
 
 
 // =====================
-// =====================
 // NTP CLOCK + WEATHER
 // =====================
 // Set to 1 to show real time/date on the CLOCK screen when Wi-Fi is up.
-#define MAI_NTP_ENABLE 1
+// Requires configTime + an NTP server (pool.ntp.org by default).
+#define MAI_NTP_ENABLE 0
 
 // Timezone string (POSIX TZ format). Example: "CET-1CEST,M3.5.0,M10.5.0/3"
 // For UTC+3:30 (Iran) use: "IRST-3:30"
-#define MAI_TIMEZONE "UTC0"
+#define MAI_TIMEZONE "IRST-3:30"
 
 // Open-Meteo weather (free, no API key). Set latitude/longitude for your city.
 // Leave lat=0 to skip weather on the clock screen.
-#define MAI_WEATHER_LAT 35.6892
-#define MAI_WEATHER_LON 51.3890
+#define MAI_WEATHER_LAT 0
+#define MAI_WEATHER_LON 0
 
 // =====================
 // SECRETS (Wi-Fi, hotspot, API token) live in secrets.h, which is not

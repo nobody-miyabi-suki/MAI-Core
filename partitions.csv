@@ -1,7 +1,8 @@
 # Name,   Type, SubType, Offset,  Size,  Flags
-# MAI Core V2.6 - larger app partition for OTA headroom (4MB flash)
+# MAI Core V2.6 - 4MB flash with ota_0/ota_1 for OTA updates
 nvs,      data, nvs,     0x9000,  0x4000,
 otadata,  data, ota,     0xD000,  0x2000,
 phy_init, data, phy,     0xF000,  0x1000,
-app0,     app,  factory, 0x10000, 0x2C0000,
-spiffs,   data, spiffs,  0x2D0000,0x130000,
+ota_0,    app,  ota_0,   0x10000, 0x1E0000,
+ota_1,    app,  ota_1,   0x1F0000, 0x1E0000,
+spiffs,   data, spiffs,  0x3D0000, 0x30000,

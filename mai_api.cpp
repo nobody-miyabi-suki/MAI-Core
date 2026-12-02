@@ -16,7 +16,7 @@
 
 MaiAPI api;
 
-MaiAPI::MaiAPI() : server(80) {}
+MaiAPI::MaiAPI() : server(nullptr) {}
 
 
 // =====================================================
@@ -861,30 +861,38 @@ static void handleOTAUpload(AsyncWebServerRequest* request, String filename,
 
 #if MAI_LIVE_ENABLE
 // =====================================================
-// LIVE MODE
 // POST /api/live   raw 128x160 RGB565 frame (40960 bytes)
 // Drawn to the screen immediately, not saved to SD.
+// The Studio sends raw POST body; we read it via onBody callback.
 // =====================================================
 
-static void handleLiveUpload(AsyncWebServerRequest* request, String filename,
-                             size_t index, uint8_t* data, size_t len, bool final)
+static size_t liveBodyLen = 0;
+static uint8_t liveBodyBuf[40960];
+
+static void handleLiveBody(AsyncWebServerRequest* request, uint8_t* data, size_t len, size_t index, size_t total)
 {
     REQUIRE_AUTH(request);
 
-    if (!index) livePos = 0;
-
-    if (len > 0) {
-        size_t space = sizeof(liveBuf) - livePos;
-        size_t copy = len < space ? len : space;
-        memcpy(liveBuf + livePos, data, copy);
-        livePos += copy;
+    if (liveBodyLen + len > sizeof(liveBodyBuf))
+    {
+        liveBodyLen = 0;
+        sendError(request, 400, "frame too large");
+        return;
     }
 
-    if (final) {
-        if (livePos >= 40960) {
-            bool ok = media.showLiveFrame(liveBuf, livePos);
-            livePos = 0;
-            if (ok) {
+    memcpy(liveBodyBuf + liveBodyLen, data, len);
+    liveBodyLen += len;
+
+    if (index + len == total)
+    {
+        if (liveBodyLen >= 40960)
+        {
+            xSemaphoreTake(mediaMutex, portMAX_DELAY);
+            bool ok = media.showLiveFrame(liveBodyBuf, liveBodyLen);
+            xSemaphoreGive(mediaMutex);
+            liveBodyLen = 0;
+            if (ok)
+            {
                 String jsonResp = "{";
                 jsonResp += String('"') + "ok" + String('"') + ":true,";
                 jsonResp += String('"') + "status" + String('"') + ":" + String('"') + "framedrawn" + String('"');
@@ -892,18 +900,21 @@ static void handleLiveUpload(AsyncWebServerRequest* request, String filename,
                 AsyncWebServerResponse* res = request->beginResponse(200, "application/json", jsonResp);
                 res->addHeader("Cache-Control", "no-store");
                 request->send(res);
-            } else {
+            }
+            else
+            {
                 sendError(request, 500, "could not draw live frame");
             }
-        } else {
-            size_t got = livePos;
-            livePos = 0;
+        }
+        else
+        {
+            size_t got = liveBodyLen;
+            liveBodyLen = 0;
             sendError(request, 400, ("incomplete frame (need 40960 bytes, got " + String(got) + ")").c_str());
         }
     }
 }
 #endif
-
 // =====================================================
 // THUMBNAIL
 // GET /api/thumb?path=/media/images/foo.bin&w=32&h=40
@@ -962,7 +973,8 @@ static void handleThumb(AsyncWebServerRequest* request)
 
     free(frame);
 
-    AsyncWebServerResponse* res = request->beginResponse(200, "image/rgb565", (const uint8_t*)out, outSize);
+    AsyncResponseStream* res = request->beginResponseStream("image/rgb565");
+    res->write(out, outSize);
     res->addHeader("Cache-Control", "max-age=3600");
     request->send(res);
     free(out);
@@ -1041,64 +1053,67 @@ void MaiAPI::begin()
     digitalWrite(MAI_LED_PIN, LOW);
 #endif
 
+    server = new AsyncWebServer(80);
+
     // ---- status / info ----
-    server.on("/api/status",  HTTP_GET, handleStatus);
-    server.on("/api/thumb",   HTTP_GET, handleThumb);
-    server.on("/api/system",  HTTP_GET, handleSystem);
-    server.on("/api/network", HTTP_GET, handleNetwork);
-    server.on("/api/storage", HTTP_GET, handleStorage);
+    server->on("/api/status",  HTTP_GET, handleStatus);
+    server->on("/api/thumb",   HTTP_GET, handleThumb);
+    server->on("/api/system",  HTTP_GET, handleSystem);
+    server->on("/api/network", HTTP_GET, handleNetwork);
+    server->on("/api/storage", HTTP_GET, handleStorage);
 
     // ---- files ----
-    server.on("/api/files",  HTTP_GET, handleFiles);
-    server.on("/api/delete", HTTP_GET | HTTP_POST | HTTP_DELETE, handleDelete);
-    server.on("/api/rename", HTTP_GET | HTTP_POST, handleRename);
+    server->on("/api/files",  HTTP_GET, handleFiles);
+    server->on("/api/delete", HTTP_GET | HTTP_POST | HTTP_DELETE, handleDelete);
+    server->on("/api/rename", HTTP_GET | HTTP_POST, handleRename);
 
     // ---- screen ----
-    server.on("/api/media/play",       HTTP_GET, handleMediaPlay);
-    server.on("/api/media/stop",       HTTP_GET, handleMediaStop);
-    server.on("/api/media/status",     HTTP_GET, handleMediaStatus);
-    server.on("/api/slideshow/start",  HTTP_GET, handleSlideshowStart);
-    server.on("/api/slideshow/stop",   HTTP_GET, handleMediaStop);
+    server->on("/api/media/play",       HTTP_GET, handleMediaPlay);
+    server->on("/api/media/stop",       HTTP_GET, handleMediaStop);
+    server->on("/api/media/status",     HTTP_GET, handleMediaStatus);
+    server->on("/api/slideshow/start",  HTTP_GET, handleSlideshowStart);
+    server->on("/api/slideshow/stop",   HTTP_GET, handleMediaStop);
 
     // ---- device ----
-    server.on("/api/led",     HTTP_GET, handleLed);
-    server.on("/api/restart", HTTP_GET | HTTP_POST, handleRestart);
+    server->on("/api/led",     HTTP_GET, handleLed);
+    server->on("/api/restart", HTTP_GET | HTTP_POST, handleRestart);
 
     // ---- audio ----
-    server.on("/api/audio/play",   HTTP_GET, handleAudioPlay);
-    server.on("/api/audio/stop",   HTTP_GET, handleAudioStop);
-    server.on("/api/audio/volume", HTTP_GET, handleAudioVolume);
-    server.on("/api/audio/status", HTTP_GET, handleAudioStatus);
+    server->on("/api/audio/play",   HTTP_GET, handleAudioPlay);
+    server->on("/api/audio/stop",   HTTP_GET, handleAudioStop);
+    server->on("/api/audio/volume", HTTP_GET, handleAudioVolume);
+    server->on("/api/audio/status", HTTP_GET, handleAudioStatus);
 
     // ---- upload ----
-    server.on("/upload", HTTP_GET, [](AsyncWebServerRequest* request) {
+    server->on("/upload", HTTP_GET, [](AsyncWebServerRequest* request) {
         request->redirect("/index.html");
     });
 
-    server.on("/api/upload", HTTP_POST,
+    server->on("/api/upload", HTTP_POST,
         [](AsyncWebServerRequest* request) {},      // answers are sent from the chunk handler
         handleUploadChunk
     );
 
 #if MAI_OTA_ENABLE
-    server.on("/api/ota", HTTP_POST,
+    server->on("/api/ota", HTTP_POST,
         [](AsyncWebServerRequest* request) {},
         handleOTAUpload
     );
 #endif
 #if MAI_LIVE_ENABLE
-    server.on("/api/live", HTTP_POST,
-        [](AsyncWebServerRequest* request) {},
-        handleLiveUpload
+    server->on("/api/live", HTTP_POST,
+        [](AsyncWebServerRequest* request){},
+        nullptr,
+        handleLiveBody
     );
 #endif
 
     // ---- static files (catch-all) ----
-    server.onNotFound([this](AsyncWebServerRequest* request) {
+    server->onNotFound([this](AsyncWebServerRequest* request) {
         handleStaticFile(request);
     });
 
-    server.begin();
+    server->begin();
     Serial.println("API READY");
 }
 

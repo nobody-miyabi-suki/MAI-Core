@@ -125,31 +125,20 @@ static volatile uint8_t encLastState = 0;
 
 static void IRAM_ATTR encoderISR()
 {
-    uint8_t clk = gpio_get_level((gpio_num_t)ROTARY_CLK);
-    uint8_t dt  = gpio_get_level((gpio_num_t)ROTARY_DT);
-    uint8_t state = (clk << 1) | dt;
+    // Only act on rising edge of CLK
+    if (!gpio_get_level((gpio_num_t)ROTARY_CLK)) return;
 
-    // debounce
+    // Debounce
     int64_t now = esp_timer_get_time();
     if (now - encLastUs < ROTARY_DEBOUNCE_US) return;
     encLastUs = now;
 
-    // Quadrature state machine: every valid transition = one detent step
-    // CW / forward:  00->10, 10->11, 11->01, 01->00
-    // CCW / back:    00->01, 01->11, 11->10, 10->00
-    if ((encLastState == 0 && state == 2) ||
-        (encLastState == 2 && state == 3) ||
-        (encLastState == 3 && state == 1) ||
-        (encLastState == 1 && state == 0)) {
-        encSteps++;   // forward
-    } else if ((encLastState == 0 && state == 1) ||
-               (encLastState == 1 && state == 3) ||
-               (encLastState == 3 && state == 2) ||
-               (encLastState == 2 && state == 0)) {
+    // DT low at rising edge = clockwise (forward)
+    // DT high at rising edge = counter-clockwise (back)
+    if (gpio_get_level((gpio_num_t)ROTARY_DT))
         encSteps--;   // back
-    }
-
-    encLastState = state;
+    else
+        encSteps++;   // forward
 }
 
 // =====================================================
