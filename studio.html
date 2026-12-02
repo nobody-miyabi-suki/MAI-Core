@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no"><title>MAI Studio</title><style>
+:root{
+  --bg:#0a0a12;
+  --bg2:#111122;
+  --panel:rgba(20,18,34,0.6);
+  --panel2:rgba(30,26,50,0.5);
+  --line:rgba(139,92,246,0.25);
+  --lineHover:rgba(139,92,246,0.45);
+  --ac:#c084fc;
+  --ac2:#8b5cf6;
+  --ac3:#a78bfa;
+  --tx:#f3e8ff;
+  --dim:#a78bfa;
+  --ok:#34d399;
+  --err:#fb7185;
+  --glass:rgba(255,255,255,0.03);
+  --glassHover:rgba(255,255,255,0.07);
+  --shadow:0 20px 40px -10px rgba(0,0,0,0.6);
+}
+*{box-sizing:border-box}html{color-scheme:dark}
+body{margin:0;background:#0a0a12;color:var(--tx);font:14px/1.5 'Inter',system-ui,Segoe UI,Roboto,-apple-system,sans-serif;min-height:100vh;overflow:hidden}
+a{color:var(--ac2);text-decoration:none}
+button,input,select,textarea{font:inherit;color:var(--tx)}
+button{cursor:pointer}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-track{background:#111122}::-webkit-scrollbar-thumb{background:#2d2a47;border-radius:4px}::-webkit-scrollbar-thumb:hover{background:#3d385e}
+
+header{display:flex;gap:12px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:rgba(10,10,18,0.8);position:sticky;top:0;z-index:50;backdrop-filter:blur(16px)}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:-0.5px;color:var(--tx);font-size:18px}
+.logo i{font-style:normal;color:var(--ac2);font-size:20px}
+nav{display:flex;gap:2px}nav button{border:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:7px 16px;cursor:pointer;color:var(--dim);font-size:13px;transition:all 0.2s}
+nav button.on{background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;border-color:transparent;box-shadow:0 0 20px rgba(139,92,246,0.4)}
+.sp{flex:1}
+.input{background:rgba(20,18,34,0.7);border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:var(--tx);font-size:13px;min-width:0}
+.input:focus{outline:none;border-color:var(--ac);box-shadow:0 0 0 3px rgba(139,92,246,0.15)}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer;color:var(--tx);font-size:13px;font-weight:500;background:var(--panel);transition:all 0.2s}
+.btn:hover{border-color:var(--lineHover);background:var(--glassHover);box-shadow:0 0 15px rgba(0,0,0,0.3)}
+.btn.p{background:linear-gradient(135deg,var(--ac),var(--ac2));color:#fff;border-color:transparent;font-weight:600;box-shadow:0 0 20px rgba(139,92,246,0.35)}
+.btn.p:hover{box-shadow:0 0 30px rgba(139,92,246,0.55)}
+.btn.sm{padding:6px 12px;font-size:12px}
+.btn.danger{border-color:var(--err);color:var(--err)}
+.btn.danger:hover{background:rgba(251,113,133,0.15)}
+.btn:disabled{opacity:0.5;cursor:default;filter:grayscale(0.5)}
+
+main{display:grid;grid-template-columns:260px 1fr 340px;gap:16px;padding:16px;max-width:1700px;margin:0 auto;height:calc(100vh - 52px);overflow:hidden}
+@media(max-width:1200px){main{grid-template-columns:1fr}}
+main.hidden{display:none}
+
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;backdrop-filter:blur(12px);box-shadow:var(--shadow)}
+.card:hover{border-color:var(--lineHover)}
+.card2{background:var(--panel2);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:12px;backdrop-filter:blur(10px)}
+h3{margin:0 0 10px;font-size:11px;text-transform:uppercase;letter-spacing:1.2px;color:var(--ac2);font-weight:600;display:flex;align-items:center;gap:6px}
+
+.drop{border:2px dashed var(--line);border-radius:14px;padding:18px;text-align:center;color:var(--dim);cursor:pointer;transition:all 0.2s;background:rgba(30,26,50,0.3)}
+.drop.over,.drop:hover{border-color:var(--ac);background:rgba(139,92,246,0.1);color:var(--tx)}
+.drop.over{border-style:solid;animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.6}}
+.q{display:flex;flex-direction:column;gap:6px;margin-top:10px;max-height:60vh;overflow-y:auto}
+.qi{display:flex;gap:8px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:rgba(30,26,50,0.3);transition:all 0.15s}
+.qi.over,.qi:hover{border-color:var(--ac);background:rgba(139,92,246,0.15)}
+.qi.on{border-color:var(--ac2);background:rgba(139,92,246,0.2);box-shadow:0 0 20px rgba(139,92,246,0.2)}
+.qi img{width:40px;height:40px;object-fit:cover;border-radius:7px;background:#000;flex-shrink:0}
+.qi .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.qi small{color:var(--dim);font-size:11px;display:block;margin-top:2px}
+
+.stagebox{display:flex;flex-direction:column;gap:10px}
+#center{display:flex;flex-direction:column;height:100%}
+#stage{position:relative;touch-action:none;cursor:grab;background:#000;border:1px solid var(--line);border-radius:12px;overflow:hidden;width:100%;height:100%;box-shadow:var(--shadow)}
+#stage.drag{cursor:grabbing}#prev{display:block;width:100%;height:100%;object-fit:contain;background:#000;image-rendering:pixelated;user-select:none;-webkit-user-drag:none}
+#stage .g{position:absolute;inset:0;pointer-events:none;background:linear-gradient(rgba(255,255,255,.12),rgba(255,255,255,.12)) center/1px 100% no-repeat,linear-gradient(rgba(255,255,255,.12),rgba(255,255,255,.12)) center/100% 1px no-repeat;display:none}
+#stage.guides .g{display:block}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:var(--dim)}
+.empty .ic{font-size:48px;margin-bottom:12px;opacity:0.5}
+.empty p{margin:0;color:var(--dim)}
+
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row.c{justify-content:center}
+.row.m{margin-top:8px}
+.dim{color:var(--dim);font-size:12px}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:99px;border:1px solid var(--line);background:rgba(139,92,246,0.1);color:var(--ac2);font-size:11px;font-weight:500}
+.badge{padding:2px 8px;border-radius:99px;font-size:11px;background:rgba(255,255,255,0.05);color:var(--dim)}
+
+.ctl{display:flex;flex-direction:column;gap:4px;margin:6px 0}
+.ctl label{color:var(--dim);font-size:11px;display:flex;justify-content:space-between;align-items:center}
+.ctl label span.right{color:var(--tx);font-size:13px}
+input[type=range]{width:100%;accent-color:var(--ac);height:6px;background:var(--line);border-radius:3px}
+input[type=range]::-webkit-slider-thumb{width:14px;height:14px;background:var(--ac2);border-radius:50%;cursor:pointer;border:0;box-shadow:0 0 10px rgba(139,92,246,0.5)}
+input[type=color]{width:100%;height:28px;background:none;border:1px solid var(--line);border-radius:8px;padding:0;cursor:pointer}
+input[type=color]::-webkit-color-picker-wrapper{border:0;padding:0}
+
+.details{border:0;padding:0;margin-top:12px}
+.details summary{cursor:pointer;color:var(--ac2);font-weight:600;padding:6px 0;display:flex;justify-content:space-between;align-items:center;font-size:12px}
+.details summary::-webkit-details-marker{display:none}
+.details .body{padding-top:8px;border-top:1px solid rgba(255,255,255,0.05);margin-top:4px}
+.chevron{transition:transform 0.2s}
+.details[open] .chevron{transform:rotate(90deg)}
+
+.dev{display:flex;gap:10px;align-items:center}#devbox{width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:#000;display:grid;place-items:center;font-size:16px}
+#prevDev{image-rendering:pixelated;max-width:36px;max-height:36px;border:1px solid var(--line);transform-origin:center}
+.deviceChip{display:flex;align-items:center;gap:6px;font-size:12px}
+
+.files{display:flex;flex-direction:column;gap:6px;max-height:54vh;overflow-y:auto}
+.f{display:flex;gap:8px;align-items:center;padding:7px 10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;cursor:pointer;transition:all 0.15s}
+.f:hover{border-color:var(--lineHover);background:var(--glassHover)}
+.f.on{border-color:var(--ac2);background:rgba(139,92,246,0.15);box-shadow:0 0 15px rgba(139,92,246,0.15)}
+.f .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.f small{color:var(--dim);font-size:11px;display:block;margin-top:1px}
+.f .kind{font-size:9px;padding:1px 6px;border-radius:4px;background:rgba(139,92,246,0.15);color:var(--ac2);font-weight:600;margin-left:6px}
+
+.stats{display:flex;flex-direction:column;gap:6px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;backdrop-filter:blur(10px)}
+.stat b{display:block;font-size:15px;color:var(--tx);font-weight:600}
+.stat .s{font-size:11px;color:var(--dim);margin-top:2px}
+
+.toast{position:fixed;right:20px;bottom:20px;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--ac);border-radius:12px;padding:10px 16px;max-width:400px;z-index:100;backdrop-filter:blur(16px);box-shadow:var(--shadow);transform:translateY(100px);opacity:0;transition:all 0.3s}
+.toast.show{transform:translateY(0);opacity:1}
+.toast.err{border-left-color:var(--err)}.toast.ok{border-left-color:var(--ok)}
+.toast b{display:block;font-size:13px}.toast .d{font-size:11px;color:var(--dim);margin-top:3px}
+
+.loading{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:var(--dim)}
+.spinner{width:32px;height:32px;border:3px solid var(--line);border-top-color:var(--ac2);border-radius:50%;animation:spin 0.8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.btnGroup{display:flex;gap:6px}
+.switch{display:flex;align-items:center;gap:8px}
+.switch input{width:0;height:0;opacity:0}
+.switch .slider{width:40px;height:20px;background:var(--line);border-radius:10px;position:relative;cursor:pointer}
+.switch .slider::after{content:'';position:absolute;width:14px;height:14px;background:#fff;border-radius:50%;top:3px;left:3px;transition:0.2s}
+.switch input:checked+.slider{background:var(--ac)}
+.switch input:checked+.slider::after{transform:translateX(16px)}
+
+@keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+.fadeIn{animation:fadeIn 0.3s ease-out}
+
+@media(max-width:1100px){main{grid-template-columns:1fr;padding:12px}}
+</style></head><body>
+<header>
+  <span class="logo"><i>&#9670;</i> MAI Studio</span>
+  <nav><button id="navEd" class="on">Editor</button><button id="navDev">Device</button></nav>
+  <span class="sp"></span>
+  <input type="text" id="ip" placeholder="ESP32 IP (e.g. 10.118.151.186)" value="__STUDIO_TOKEN__" size="26">
+  <button class="btn p" id="btnConn">Connect</button>
+  <div class="deviceChip"><span class="chip" id="chip">not connected</span></div>
+</header>
+
+<main id="pEditor">
+  <section class="card">
+    <h3>Files</h3>
+    <div class="drop" id="drop">Drop files here, click to choose, or paste an image (Ctrl+V)<br><span class="dim">pictures, GIFs, videos, audio</span>
+      <input type="file" id="file" multiple hidden></div>
+    <div class="row m"><input type="url" id="url" placeholder="or paste an image address" style="flex:1"><button class="btn sm" id="btnUrl">Open</button></div>
+    <div class="q" id="queue"></div>
+    <div class="empty fadeIn" id="empty"><div class="ic">&#128206;</div><p>Open a file to start editing.</p></div>
+  </section>
+
+  <section class="card stagebox" id="center">
+    <div class="empty fadeIn" id="emptyState"><div class="ic">&#128206;</div><p>Open a file to start editing.</p></div>
+    <div id="work" style="display:none">
+      <div id="stage"><img id="prev" alt=""><div class="g"></div></div>
+      <div class="row c" id="info" style="margin-top:8px"></div>
+      <div class="row c" id="animBar" style="display:none;width:100%;margin-top:6px">
+        <input type="range" id="frame" min="0" max="0" value="0" step="1" style="flex:1;min-width:150px"><span class="dim" id="frameLbl"></span>
+      </div>
+      <div class="row c" style="margin-top:8px">
+        <label class="dim"><input type="checkbox" id="guides"> Guides</label>
+        <label class="dim" style="margin-left:16px"><input type="range" id="view" min="1" max="6" step="1" value="3" style="width:80px"> Preview</label>
+      </div>
+      <div class="row c m" style="margin-top:10px">
+        <button class="btn sm" id="btnAll">Apply to all</button><button class="btn sm" id="btnSendAll">Send all</button><button class="btn sm" id="btnClose">Close</button>
+      </div>
+      <div class="log" id="log" style="margin-top:8px"></div>
+    </div>
+  </section>
+
+  <section class="card details" id="controls">
+    <details><summary><span>Adjust</span><span class="chevron">&#9654;</span></summary><div class="body">
+      <div class="ctl"><label>Orientation<span class="right"></span></label><select data-p="orient"><option value="portrait">Portrait 128x160</option><option value="cw">Landscape CW</option><option value="ccw">Landscape CCW</option></select></div>
+      <div class="ctl"><label>Fit<span class="right"></span></label><select data-p="fit"><option value="crop">Crop (fill)</option><option value="fit">Fit (bars)</option><option value="stretch">Stretch</option></select></div>
+      <div class="ctl"><label>Background<span class="right"></span></label><input type="color" data-p="bg" value="#000000"></div>
+      <div class="ctl"><label>Zoom<span class="right"><output id="vZoom">1.00</output></span></label><input type="range" data-p="zoom" min="0.1" max="6" step="0.01" value="1"><output id="zoomOut">1.00x</output></div>
+      <div class="ctl"><label>Rotate<span class="right"><output id="vRotate">0</output></span></label><input type="range" data-p="rotate" min="-180" max="180" step="1" value="0"><output id="rotateOut">0°</output></div>
+      <div class="ctl"><label>Move X<span class="right"><output id="vDx">0</output></span></label><input type="range" data-p="dx" min="-200" max="200" step="1" value="0"><output id="dxOut">0px</output></div>
+      <div class="ctl"><label>Move Y<span class="right"><output id="vDy">0</output></span></label><input type="range" data-p="dy" min="-200" max="200" step="1" value="0"><output id="dyOut">0px</output></div>
+      <div class="ctl"><label>Brightness<span class="right"><output id="vBrightness">0</output></span></label><input type="range" data-p="brightness" min="-100" max="100" step="1" value="0"><output id="brightnessOut">0%</output></div>
+      <div class="ctl"><label>Contrast<span class="right"><output id="vContrast">0</output></span></label><input type="range" data-p="contrast" min="-100" max="100" step="1" value="0"><output id="contrastOut">0%</output></div>
+      <div class="ctl"><label>Saturation<span class="right"><output id="vSaturation">0</output></span></label><input type="range" data-p="saturation" min="-100" max="200" step="1" value="0"><output id="saturationOut">0%</output></div>
+      <div class="ctl"><label>Gamma<span class="right"><output id="vGamma">1.00</output></span></label><input type="range" data-p="gamma" min="0.3" max="3" step="0.01" value="1"><output id="gammaOut">1.00x</output></div>
+      <div class="ctl"><label>Sharpness<span class="right"><output id="vSharpness">0</output></span></label><input type="range" data-p="sharpness" min="0" max="3" step="0.1" value="0"><output id="sharpnessOut">0</output></div>
+      <div class="ctl"><label>Blur<span class="right"><output id="vBlur">0</output></span></label><input type="range" data-p="blur" min="0" max="4" step="0.1" value="0"><output id="blurOut">0px</output></div>
+      <div class="row c m"><button class="btn sm" data-a="r-90">&#8630; 90</button><button class="btn sm" data-a="r90">90 &#8631;</button><button class="btn sm" data-a="fh">Flip &harr;</button><button class="btn sm" data-a="fv">Flip &varr;</button><button class="btn sm" data-a="reset">Reset</button></div>
+    </div></details>
+
+    <details><summary><span>Decorations</span><span class="chevron">&#9654;</span></summary><div class="body">
+      <div class="ctl"><label>Border width<span class="right"><output id="vBorder">0</output></span></label><input type="range" data-p="border" min="0" max="20" step="1" value="0"><output id="borderOut">0px</output></div>
+      <div class="ctl"><label>Border color<span class="right"></span></label><input type="color" data-p="borderColor" value="#c084fc"></div>
+      <div class="ctl"><label>Corner radius<span class="right"><output id="vBorderRadius">0</output></span></label><input type="range" data-p="borderRadius" min="0" max="40" step="1" value="0"><output id="borderRadiusOut">0px</output></div>
+      <div class="ctl"><label>Border dash<span class="right"><output id="vBorderDash">0</output></span></label><input type="range" data-p="borderDash" min="0" max="20" step="1" value="0"><output id="borderDashOut">0px</output></div>
+      <div class="ctl switch"><label>Border shadow</label><input type="checkbox" data-p="borderShadow"><span class="slider"></span></div>
+      <div class="ctl"><label>Caption text<span class="right"></span></label><input type="text" data-p="caption" placeholder="Type a caption..."></div>
+      <div class="ctl"><label>Caption X %<span class="right"><output id="vCaptionX">50</output></span></label><input type="range" data-p="captionX" min="0" max="100" step="1" value="50"><output id="captionXOut">50%</output></div>
+      <div class="ctl"><label>Caption Y %<span class="right"><output id="vCaptionY">50</output></span></label><input type="range" data-p="captionY" min="0" max="100" step="1" value="50"><output id="captionYOut">50%</output></div>
+      <div class="ctl"><label>Caption color<span class="right"></span></label><input type="color" data-p="captionColor" value="#ffffff"></div>
+      <div class="ctl"><label>Caption size<span class="right"><output id="vCaptionSize">10</output></span></label><input type="range" data-p="captionSize" min="4" max="24" step="1" value="10"><output id="captionSizeOut">10px</output></div>
+      <div class="ctl switch"><label>Caption outline<span class="right"></span></label><input type="checkbox" data-p="captionStroke"><span class="slider"></span></div>
+      <div class="ctl"><label>Caption align<span class="right"></span></label><select data-p="captionAlign"><option value="center">Center</option><option value="left">Left</option><option value="right">Right</option></select></div>
+      <div class="ctl"><label>Date stamp<span class="right"></span></label><input type="text" data-p="dateStamp" placeholder="e.g. 2026-12-02"></div>
+      <div class="ctl"><label>Date X px<span class="right"><output id="vDateX">5</output></span></label><input type="range" data-p="dateX" min="0" max="200" step="1" value="5"><output id="dateXOut">5px</output></div>
+      <div class="ctl"><label>Date Y px<span class="right"><output id="vDateY">95</output></span></label><input type="range" data-p="dateY" min="0" max="200" step="1" value="95"><output id="dateYOut">95px</output></div>
+      <div class="ctl"><label>Date color<span class="right"></span></label><input type="color" data-p="dateColor" value="#ffffff"></div>
+      <div class="ctl"><label>Date size<span class="right"><output id="vDateSize">8</output></span></label><input type="range" data-p="dateSize" min="4" max="24" step="1" value="8"><output id="dateSizeOut">8px</output></div>
+      <div class="ctl"><label>Sticker (emoji/color)<span class="right"></span></label><input type="color" data-p="sticker" value="#c084fc"></div>
+      <div class="ctl"><label>Sticker X %<span class="right"><output id="vStickerX">50</output></span></label><input type="range" data-p="stickerX" min="0" max="100" step="1" value="50"><output id="stickerXOut">50%</output></div>
+      <div class="ctl"><label>Sticker Y %<span class="right"><output id="vStickerY">50</output></span></label><input type="range" data-p="stickerY" min="0" max="100" step="1" value="50"><output id="stickerYOut">50%</output></div>
+      <div class="ctl"><label>Sticker scale<span class="right"><output id="vStickerScale">1.00</output></span></label><input type="range" data-p="stickerScale" min="0.1" max="3" step="0.1" value="1"><output id="stickerScaleOut">1.00x</output></div>
+      <div class="ctl switch"><label>Vignette edges<span class="right"></span></label><input type="checkbox" data-p="vignette"><span class="slider"></span></div>
+      <div class="ctl"><label>Vignette strength<span class="right"><output id="vVignetteAmount">30</output></span></label><input type="range" data-p="vignetteAmount" min="10" max="100" step="1" value="30"><output id="vignetteAmountOut">30%</output></div>
+    </div></details>
+
+    <details><summary><span>Animation</span><span class="chevron">&#9654;</span></summary><div class="body">
+      <div class="ctl"><label>ms per frame<span class="right"><output id="vFrameMs">80</output></span></label><input type="range" data-p="frameMs" min="20" max="500" step="5" value="80"><output id="frameMsOut">80ms</output></div>
+      <div class="ctl"><label>Keep every Nth<span class="right"><output id="vSkip">0</output></span></label><input type="range" data-p="skip" min="0" max="10" step="1" value="0"><output id="skipOut">0</output></div>
+      <div class="ctl"><label>Max frames<span class="right"><output id="vMaxFrames">600</output></span></label><input type="range" data-p="maxFrames" min="1" max="1500" step="1" value="600"><output id="maxFramesOut">600</output></div>
+      <div class="ctl"><label>First frame<span class="right"><output id="vStart">0</output></span></label><input type="range" data-p="start" min="0" max="1500" step="1" value="0"><output id="startOut">0</output></div>
+      <div class="ctl"><label>Last frame (-1=end)<span class="right"><output id="vEnd">-1</output></span></label><input type="range" data-p="end" min="-1" max="1500" step="1" value="-1"><output id="endOut">-1</output></div>
+      <div class="ctl switch"><label>Reverse<span class="right"></span></label><input type="checkbox" data-p="reverse"><span class="slider"></span></div>
+      <div class="ctl switch"><label>Ping-pong<span class="right"></span></label><input type="checkbox" data-p="pingpong"><span class="slider"></span></div>
+      <div class="ctl"><label>Save as<span class="right"></span></label><select data-p="as"><option value="auto">Animation (GIF)</option><option value="image">Single picture</option></select></div>
+    </div></details>
+
+    <details><summary><span>Audio</span><span class="chevron">&#9654;</span></summary><div class="body">
+      <div class="ctl"><label>Sample rate<span class="right"><output id="vRate">16000</output></span></label><input type="range" data-p="rate" min="4000" max="48000" step="1000" value="16000"><output id="rateOut">16000 Hz</output></div>
+      <div class="ctl"><label>Gain dB<span class="right"><output id="vGain">0</output></span></label><input type="range" data-p="gain" min="-30" max="20" step="1" value="0"><output id="gainOut">0 dB</output></div>
+      <div class="ctl switch"><label>Normalize loudness<span class="right"></span></label><input type="checkbox" data-p="normalize"><span class="slider"></span></div>
+    </div></details>
+
+    <div class="ctl w" style="margin-top:16px"><label>Output name<span class="right"></span></label><input type="text" data-p="_name" maxlength="40"></div>
+  </section>
+</main>
+
+<main id="pDevice" style="display:none;grid-template-columns:260px 1fr 340px">
+  <section class="card">
+    <h3>Files on Device</h3>
+    <div class="files" id="dFiles"></div>
+  </section>
+  <section class="card">
+    <h3>Device</h3>
+    <div class="dev"><div id="devbox">&#128247;</div><div><div id="devName" style="font-weight:600">--</div><div class="dim" id="devAddr">--</div></div></div>
+    <div class="stats">
+      <div class="stat"><b id="stUptime">-</b><span class="s">Uptime</span></div>
+      <div class="stat"><b id="stRam">-</b><span class="s">RAM</span></div>
+      <div class="stat"><b id="stWifi">-</b><span class="s">Wi-Fi</span></div>
+      <div class="stat"><b id="stSd">-</b><span class="s">SD card</span></div>
+    </div>
+    <div class="row m btnGroup">
+      <button class="btn" id="btnRefresh">&#8635; Refresh</button>
+      <button class="btn danger" id="btnRestart">&#9211; Restart</button>
+    </div>
+    <div class="row m">
+      <label>Firmware OTA</label>
+      <input type="file" id="dOtaFile" accept=".bin" hidden>
+      <button class="btn sm" id="dOta">&#8618; Upload .bin</button>
+      <span class="dim" id="dOtaMsg"></span>
+    </div>
+    <div class="row m">
+      <label>Slideshow</label>
+      <select id="ssType"><option value="images">Images</option><option value="gifs">GIFs</option></select>
+      <input type="number" id="ssSec" value="6" min="2" max="3600" style="width:70px"> s
+      <label style="margin-left:8px"><input type="checkbox" id="ssShuf"> Shuffle</label>
+      <button class="btn sm" id="btnSlide">&#9654; Start</button><button class="btn sm" id="btnStop">&#9209; Stop</button>
+    </div>
+    <div class="row m"><label>LED</label><label class="switch"><input type="checkbox" id="ledToggle"><span class="slider"></span></label></div>
+  </section>
+
+  <section class="card">
+    <h3>Live Mode</h3>
+    <div class="row c m"><button class="btn p" id="btnLive">&#128247; Live on Device</button><span class="dim" id="liveStatus"></span></div>
+    <div class="dim">Adjust the image in the Editor tab and it will stream to the device screen in real time.</div>
+  </section>
+</main>
+
+<div class="toast" id="toast" style="display:none"><div class="d" id="toastMsg"></div></div>
+
+<script>
+const H={'X-Studio':TOKEN,'Content-Type':'application/json'};
+const state={items:[],cur:null,connected:false,live:false,params:{}};
+let pumpTimer=null,liveTimer=null;
+
+const $=s=>document.querySelector(s);
+const $$=s=>Array.from(document.querySelectorAll(s));
+
+function toast(msg,k){
+  const t=$('#toast');t.querySelector('.d').textContent=msg;
+  t.className='toast show '+(k||'');clearTimeout(toastT);toastT=setTimeout(()=>t.className='toast',k==='err'?6000:2800)
+}
+let toastT;
+
+async function api(path,body){
+  const o=body===undefined?{headers:H}:{method:'POST',headers:H,body:JSON.stringify(body)};
+  const r=await fetch(path,o);const ct=r.headers.get('Content-Type')||'';
+  const d=ct.includes('json')?await r.json():await r.text();
+  if(!r.ok||(d&&d.ok===false))throw new Error((d&&d.error)||('HTTP '+r.status));
+  return d
+}
+function num(P,k,def){const v=Number(P[k]);return isNaN(v)?def:v}
+function fmtKB(n){return n>=1048576?(n/1048576).toFixed(2)+' MB':Math.round(n/1024)+' KB'}
+
+async function connect(){
+  const ip=$('#ip').value.trim();if(!ip)return;
+  try{const d=await api('/dev/api/config');state.connected=true;state.dev=d;
+    $('#chip').textContent=d.name+' v'+d.version+' - '+d.wifi.ip;$('#chip').className='chip ok';
+    $('#btnConn').textContent='Connected';$('#btnConn').className='btn';
+    renderDevStats();devFiles();$('#pEditor').classList.remove('hidden');$('#pDevice').classList.remove('hidden');
+  }catch(e){toast(e.message,'err')}
+}
+$('#btnConn').onclick=connect;
+$('#ip').addEventListener('keydown',e=>{if(e.key==='Enter')connect()});
+
+async function devFiles(){
+  try{const d=await api('/dev/api/files?folder=/media/images&offset=0&limit=200');renderFiles(d.items||[])}
+  catch(e){}
+}
+function renderFiles(items){
+  const q=$('#queue');q.innerHTML='';
+  items.forEach(f=>{const el=document.createElement('div');el.className='f'+(state.cur&&state.cur.name===f.name?' on':'');
+    el.innerHTML='<div class="n">'+f.name+'</div><div class="kind">'+(f.type==='gif'?'GIF':f.type==='image'?(f.size===40964?'LAND':'PORT'):'AUD')+'</div><div class="dim" style="font-size:11px">'+fmtKB(f.size)+'</div>';
+    el.onclick=()=>openFile(el,f);q.append(el)})
+}
+function openFile(el,f){
+  $$('.f').forEach(x=>x.classList.remove('on'));el.classList.add('on');state.cur=f;
+  $('#emptyState').style.display='none';$('#work').style.display='grid';
+  state.params={};Object.assign(state.params,f.p||{});
+  loadControls();renderPreview();
+}
+function loadControls(){
+  $$('[data-p]').forEach(el=>{
+    const k=el.dataset.p,v=state.params[k];
+    if(el.tagName==='INPUT'&&el.type==='range'){el.value=v;el.nextElementSibling.textContent=v+(k==='captionSize'||k==='dateSize'||k==='vignetteAmount'?'px':k==='captionX'||k==='captionY'||k==='stickerX'||k==='stickerY'?'%':k==='frameMs'||k==='skip'||k==='maxFrames'||k==='start'||k==='end'?'':k==='vignetteAmount'?'%':'x')}
+    else if(el.tagName==='INPUT'&&el.type==='checkbox'){el.checked=!!v}
+    else if(el.tagName==='SELECT'){el.value=v}
+    else if(el.tagName==='INPUT'){el.value=v||''}
+  })
+}
+async function renderPreview(){
+  const it=state.cur;if(!it)return;
+  try{const r=await fetch('/api/render',{method:'POST',headers:H,body:JSON.stringify({id:it.id,params:state.params,frame:state.cur.frame,t:state.cur.t})});
+    if(!r.ok)throw new Error('render failed');
+    const blob=await r.blob();const url=URL.createObjectURL(blob);
+    $('#prev').src=url;$('#prevDev').src=url;
+    state.params.frames=+r.headers.get('X-Frames');state.params.bytes=+r.headers.get('X-Bytes');state.params.ew=+r.headers.get('X-Width');state.params.eh=+r.headers.get('X-Height');
+    updInfo()
+  }catch(e){$('#info').textContent=e.message}
+}
+function updInfo(){
+  const it=state.cur;if(!it)return;
+  let s=it.name+' - '+it.kind;if(it.params.bytes!=null)s+=' | '+fmtKB(it.params.bytes);
+  $('#info').textContent=s
+}
+function sendLive(){
+  const it=state.cur;if(!it||!state.connected)return;
+  clearTimeout(liveTimer);liveTimer=setTimeout(async()=>{
+    liveTimer=null;try{
+      const r=await fetch('/api/render',{method:'POST',headers:H,body:JSON.stringify({id:it.id,params:state.params,frame:it.frame,t:state.cur.t,live:1})});
+      if(!r.ok)return;const ab=await r.arrayBuffer();const b64=btoa(String.fromCharCode(...new Uint8Array(ab)));
+      await api('/api/live',{frame:b64})
+    }catch(e){}
+  },150)
+}
+function schedule(){state.params=framesFromControls();renderPreview();if(state.connected)sendLive()}
+function framesFromControls(){
+  const p={};$$('[data-p]').forEach(el=>{
+    const k=el.dataset.p,v=el.value;
+    if(el.tagName==='INPUT'&&el.type==='range')p[k]=Number(v);
+    else if(el.tagName==='INPUT'&&el.type==='checkbox')p[k]=el.checked;
+    else if(el.tagName==='INPUT'&&el.type==='color')p[k]=v;
+    else if(el.tagName==='INPUT')p[k]=v;
+    else if(el.tagName==='SELECT')p[k]=v
+  });return p
+}
+$$('[data-p]').forEach(el=>{el.addEventListener('input',()=>{schedule()})})
+
+$$('[data-a]').forEach(b=>{b.onclick=()=>{
+  const it=state.cur;if(!it)return;const a=b.dataset.a;
+  if(a==='r-90'){state.params.rotate=((Number(state.params.rotate||0)-90)%360+360)%360}
+  else if(a==='r90'){state.params.rotate=((Number(state.params.rotate||0)+90)%360+360)%360}
+  else if(a==='fh'){state.params.flipH=!state.params.flipH}
+  else if(a==='fv'){state.params.flipV=!state.params.flipV}
+  else if(a==='reset'){state.params={orient:'portrait',fit:'crop',zoom:1,rotate:0,flipH:false,flipV:false,dx:0,dy:0,bg:'#000000'}}
+  loadControls();schedule()
+}})
+
+$('#file').onchange=e=>{openList(Array.from(e.target.files));e.target.value=''}
+$('#drop').onclick=()=>$('#file').click()
+$('#drop').addEventListener('dragover',e=>{e.preventDefault();$('#drop').classList.add('over')})
+$('#drop').addEventListener('dragleave',e=>{e.preventDefault();$('#drop').classList.remove('over')})
+$('#drop').addEventListener('drop',e=>{e.preventDefault();$('#drop').classList.remove('over');openList(Array.from(e.dataTransfer.files))})
+$('#btnUrl').onclick=async()=>{try{await api('/api/open_url',{url:$('#url').value.trim()});toast('Opened URL','ok')}catch(e){toast(e.message,'err')}}
+function openList(files){files.forEach(f=>{const fr=new FileReader();fr.onload=()=>{const arr=new Uint8Array(fr.result);sendFile(f.name,arr)};fr.readAsArrayBuffer(f)})}
+async function sendFile(name,arr){
+  try{const r=await fetch('/api/upload',{method:'POST',headers:H,body:arr});const d=await r.json();if(!r.ok)throw new Error(d.error||'HTTP '+r.status);
+    toast('Sent '+name,'ok');devFiles()
+  }catch(e){toast(e.message,'err')}}
+async function runJob(items,{send=false,play=false}){
+  for(const it of items){try{const r=await api('/api/media/play?file='+encodeURIComponent(it.path));if(play){state.cur=it;$('#emptyState').style.display='none';$('#work').style.display='grid';loadControls();renderPreview()}}catch(e){toast(e.message,'err')}}
+}
+function playT(){const it=state.cur;if(!it)return;api('/api/media/play?file='+encodeURIComponent(it.path)).then(()=>toast('Playing '+it.name,'ok')).catch(e=>toast(e.message,'err'))}
+function stopT(){api('/api/media/stop').then(()=>toast('Stopped','ok')).catch(e=>toast(e.message,'err'))}
+$('#btnAll').onclick=()=>{const keep=['orient','fit','zoom','rotate','flipH','flipV','dx','dy','bg','border','borderColor','borderRadius','borderDash','borderShadow','caption','captionX','captionY','captionColor','captionSize','captionStroke','captionAlign','dateStamp','dateX','dateY','dateColor','dateSize','sticker','stickerX','stickerY','stickerScale','vignette','vignetteAmount'];
+  state.items.forEach(it=>{if(it===state.cur)return;Object.assign(it.p,keep.reduce((o,k)=>{if(state.params[k]!==undefined)o[k]=state.params[k];return o},{}))});toast('Applied to all','ok')}
+$('#btnSendAll').onclick=async()=>{await runJob(state.items,{send:true});toast('Sent all','ok')}
+$('#btnClose').onclick=()=>{$('#emptyState').style.display='flex';$('#work').style.display='none';state.cur=null}
+$('#btnSlide').onclick=async()=>{await api('/api/slideshow/start?type='+$('#ssType').value+'&seconds='+$('#ssSec').value+'&shuffle='+($('#ssShuf'.checked?1:0)));toast('Slideshow started','ok')}
+$('#btnStop').onclick=async()=>{await api('/api/media/stop');toast('Stopped','ok')}
+$('#btnRefresh').onclick=devFiles
+$('#btnRestart').onclick=async()=>{if(confirm('Restart device?')){await api('/api/restart');toast('Restarting...','ok')}}
+$('#ledToggle').onchange=async e=>{await api('/api/led?state='+($('#ledToggle'.checked?'on':'off')))}
+$('#dOta').onclick=()=>$('#dOtaFile').click()
+$('#dOtaFile').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;if(!f.name.toLowerCase().endsWith('.bin')){toast('Select .bin','err');return}
+  if(!confirm('Flash '+f.name+'?'))return;
+  try{const fd=new FormData();fd.append('file',f);const r=await fetch('/dev/api/ota',{method:'POST',headers:{'X-Studio':TOKEN},body:fd});const d=await r.json();if(!r.ok)throw new Error(d.error||'HTTP '+r.status);toast('OTA uploaded','ok')}
+  catch(e){toast(e.message,'err')}}
+$('#btnLive').onclick=async()=>{if(!state.cur)return;state.live=!state.live;$('#btnLive').className='btn '+(state.live?'p':'');if(state.live){schedule()}}
+
+$$('[data-p]').forEach(el=>{el.addEventListener('change',()=>{schedule()})})
+$$('[data-p]').forEach(el=>{el.addEventListener('input',()=>{const out=$('#v'+el.dataset.p);if(out){const v=el.value,suffix=k=>k==='captionSize'||k==='dateSize'||k==='vignetteAmount'?'px':k==='captionX'||k==='captionY'||k==='stickerX'||k==='stickerY'?'%':'';out.textContent=v+suffix}})})
+$$('[data-p="captionAlign"]').forEach(el=>{el.addEventListener('change',()=>{schedule()})})
+
+document.addEventListener('paste',async e=>{
+  const items=(e.clipboardData||e.originalEvent.clipboardData).items;for(const item of items){if(item.type.indexOf('image')!==-1){const blob=item.getAsFile();const arr=await blob.arrayBuffer();sendFile(blob.name||'paste.png',arr)}}})
+connect()
+</script></body></html>
