@@ -880,6 +880,11 @@ class Handler(BaseHTTPRequestHandler):
         P = dict(P, frame=d.get("frame", 0), t=d.get("t", 0))
         img = render(source_frame(it, d.get("frame", 0), d.get("t", 0)), P)
         img = preview565(finalize(img, P))
+        if d.get("live"):
+            # Raw RGB565 bytes for live mode on device
+            raw = pack565(img)
+            self._send(200, raw, "application/octet-stream", {"X-Width": str(img.width), "X-Height": str(img.height)})
+            return
         buf = io.BytesIO()
         img.save(buf, "PNG")
         frames, size = plan(it, P)
@@ -1308,7 +1313,7 @@ $('#btnSendPlay').addEventListener('click',()=>S.cur&&runJob([S.cur],{send:true,
 $('#btnLive').addEventListener('click',async()=>{
   const it=S.cur;if(!it)return;
   try{
-    const r=await fetch('/api/render',{method:'POST',headers:H,body:JSON.stringify({id:it.id,params:it.p,frame:it.frame,t:it.t})});
+    const r=await fetch('/api/render',{method:'POST',headers:H,body:JSON.stringify({id:it.id,params:it.p,frame:it.frame,t:it.t,live:1})});
     if(!r.ok)throw new Error('render failed');
     const blob=await r.blob();
     const arrayBuffer=await blob.arrayBuffer();
