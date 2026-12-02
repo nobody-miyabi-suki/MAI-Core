@@ -348,15 +348,59 @@ def dither_ordered(img):
 
 def decorate(img, P):
     """draw border, caption, date stamp and sticker onto the rendered picture"""
-    from PIL import ImageDraw, ImageFont
+    from PIL import ImageDraw, ImageFont, ImageOps, ImageFilter, ImageEnhance
     w, h = img.size
     d = ImageDraw.Draw(img)
 
+    # ---- vignette (darken edges) ----
+    if P.get("vignette"):
+        v = int(num(P, "vignetteAmount", 30))
+        vignette = Image.new("L", (w, h), 255)
+        vd = ImageDraw.Draw(vignette)
+        cx, cy = w / 2, h / 2
+        maxd = (cx * cx + cy * cy) ** 0.5
+        for y in range(h):
+            for x in range(w):
+                dist = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
+                val = int(min(255, max(0, dist / maxd * v * 2.55)))
+                vignette.putpixel((x, y), val)
+        vignette = vignette.convert("L")
+        img = Image.composite(img, Image.new("RGB", (w, h), (0, 0, 0)), vignette.point(lambda p: p))
+        w, h = img.size
+        d = ImageDraw.Draw(img)
+
+    # ---- rounded corner mask ----
+    br = int(num(P, "borderRadius", 0))
+    if br > 0:
+        mask = Image.new("L", (w, h), 0)
+        md = ImageDraw.Draw(mask)
+        md.rounded_rectangle([0, 0, w - 1, h - 1], radius=br, fill=255)
+        img.putalpha(mask)
+        img = img.convert("RGB")
+        w, h = img.size
+        d = ImageDraw.Draw(img)
+
     # ---- border ----
-    bw = num(P, "border", 0)
+    bw = int(num(P, "border", 0))
     if bw > 0:
         bc = hex_rgb(P.get("borderColor", "#ffffff"))
+        # shadow under border
+        if P.get("borderShadow"):
+            d.rectangle([bw, bw, w - 1 + bw, h - 1 + bw], outline=(60, 60, 60), width=bw)
+        # main border
         d.rectangle([0, 0, w - 1, h - 1], outline=bc, width=bw)
+        # dash pattern
+        if int(num(P, "borderDash", 0)) > 0:
+            dash = int(num(P, "borderDash", 0))
+            # simple dashed border on top
+            d.rectangle([0, 0, w - 1, h - 1], outline=None)
+            # draw dashed lines manually
+            for i in range(0, w, dash * 2):
+                d.line([i, 0, min(i + dash, w - 1), 0], fill=bc, width=bw)
+                d.line([i, h - 1, min(i + dash, w - 1), h - 1], fill=bc, width=bw)
+            for i in range(0, h, dash * 2):
+                d.line([0, i, 0, min(i + dash, h - 1)], fill=bc, width=bw)
+                d.line([w - 1, i, w - 1, min(i + dash, h - 1)], fill=bc, width=bw)
 
     # ---- caption text ----
     caption = P.get("caption", "").strip()
@@ -373,16 +417,25 @@ def decorate(img, P):
         tw = bbox[2] - bbox[0]
         th = bbox[3] - bbox[1]
         # cx/cy are percentages (0-100) of the canvas
-        px = cx / 100.0 * (w - tw)
-        py = cy / 100.0 * (h - th)
+        if P.get("captionAlign") == "left":
+            px = int(5)
+        elif P.get("captionAlign") == "right":
+            px = int(w - tw - 5)
+        else:
+            px = int(cx / 100.0 * (w - tw))
+        py = int(cy / 100.0 * (h - th))
+        # caption stroke/outline
+        if P.get("captionStroke"):
+            for dx_, dy_ in [(-1, -1), (-1, 1), (1, -1), (1, 1)]:
+                d.text((px + dx_, py + dy_), caption, font=font, fill=(0, 0, 0))
         d.text((px, py), caption, font=font, fill=ccolor)
 
     # ---- date stamp ----
     if P.get("dateStamp"):
         import datetime
         datestr = datetime.datetime.now().strftime("%Y-%m-%d")
-        dx = num(P, "dateX", 5)
-        dy = num(P, "dateY", 95)
+        dx = int(num(P, "dateX", 5))
+        dy = int(num(P, "dateY", 95))
         dcolor = hex_rgb(P.get("dateColor", "#ffffff"))
         dsize = max(4, int(num(P, "dateSize", 8)))
         try:
@@ -406,9 +459,9 @@ def decorate(img, P):
                 nw = max(1, int(sticker.width * sscale))
                 nh = max(1, int(sticker.height * sscale))
                 sticker = sticker.resize((nw, nh), Image.LANCZOS)
-            px = sx / 100.0 * (w - sticker.width)
-            py = sy / 100.0 * (h - sticker.height)
-            img.paste(sticker, (int(px), int(py)), sticker)
+            px = int(sx / 100.0 * (w - sticker.width))
+            py = int(sy / 100.0 * (h - sticker.height))
+            img.paste(sticker, (px, py), sticker)
         except Exception:
             pass  # sticker is optional, don't fail the whole render
 
@@ -1121,9 +1174,10 @@ const $=s=>document.querySelector(s);
 const H={'X-Studio':TOKEN,'Content-Type':'application/json'};
 const DEF={orient:'portrait',fit:'crop',zoom:1,rotate:0,flipH:false,flipV:false,dx:0,dy:0,bg:'#000000',
  brightness:0,contrast:0,saturation:0,gamma:1,sharpness:0,blur:0,autocontrast:false,gray:false,invert:false,dither:'none',
- border:0,borderColor:'#ffffff',caption:'',captionX:50,captionY:50,captionColor:'#ffffff',captionSize:10,
+ border:0,borderColor:'#ffffff',borderRadius:0,borderDash:0,borderShadow:false,caption:'',captionX:50,captionY:50,captionColor:'#ffffff',captionSize:10,captionStroke:false,captionAlign:'center',
  dateStamp:false,dateX:5,dateY:95,dateColor:'#ffffff',dateSize:8,
  sticker:'',stickerX:50,stickerY:50,stickerScale:1,
+ vignette:false,vignetteAmount:30,
  as:'auto',frameMs:80,skip:0,start:0,end:-1,reverse:false,pingpong:false,maxFrames:600,vstart:0,vdur:0,
  rate:16000,gain:0,normalize:false,astart:0,adur:0};
 const S={items:[],cur:null,cfg:{},connected:false};
@@ -1164,13 +1218,14 @@ const G=[
   ['normalize','check','Even out loudness']]],
  ['Output name','image anim video audio',[['_name']]],
  ['Decorations','image anim video',[
-  ['border','range','Border width',0,20,1],['borderColor','color','Border color'],
+  ['border','range','Border width',0,20,1],['borderColor','color','Border color'],['borderRadius','range','Corner radius',0,40,1],['borderDash','range','Border dash',0,20,1],['borderShadow','check','Border drop shadow'],
   ['caption','text','Caption text'],['captionX','range','Caption X %',0,100,1],['captionY','range','Caption Y %',0,100,1],
-  ['captionColor','color','Caption color'],['captionSize','range','Caption size',4,24,1],
+  ['captionColor','color','Caption color'],['captionSize','range','Caption size',4,24,1],['captionStroke','check','Caption outline'],['captionAlign','select','Caption align',[['center','Center'],['left','Left'],['right','Right']]],
   ['dateStamp','check','Date stamp'],['dateX','range','Date X px',0,200,1],['dateY','range','Date Y px',0,200,1],
   ['dateColor','color','Date color'],['dateSize','range','Date size',4,24,1],
   ['sticker','color','Sticker (emoji/color)'],['stickerX','range','Sticker X %',0,100,1],['stickerY','range','Sticker Y %',0,100,1],
-  ['stickerScale','range','Sticker scale',0.1,3,0.1]]]];
+  ['stickerScale','range','Sticker scale',0.1,3,0.1],
+  ['vignette','check','Vignette edges'],['vignetteAmount','range','Vignette strength',10,100,1]]]];
 function buildControls(){
   const box=$('#controls');box.innerHTML='<h3>Settings</h3>';
   for(const [title,kinds,items] of G){
