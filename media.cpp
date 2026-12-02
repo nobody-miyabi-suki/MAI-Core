@@ -843,7 +843,6 @@ bool Media::showLiveFrame(const uint8_t* data, size_t len)
         return false;
     }
 
-    xSemaphoreTake(mediaMutex, portMAX_DELAY);
     closeFile();
 
     Serial.println();
@@ -863,6 +862,7 @@ bool Media::showLiveFrame(const uint8_t* data, size_t len)
         uint16_t* linePtr =
             (uint16_t*)(data + (size_t)y * IMAGE_W * 2);
         display.pushImage(0, y, IMAGE_W, lines, linePtr);
+        yield();
     }
 
     strncpy(currentFile, "<live>", sizeof(currentFile) - 1);
@@ -871,7 +871,6 @@ bool Media::showLiveFrame(const uint8_t* data, size_t len)
     playing = false;
 
     Serial.println("LIVE FRAME DRAWN");
-    xSemaphoreGive(mediaMutex);
     return true;
 }
 
