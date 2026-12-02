@@ -1210,7 +1210,7 @@ function sync(){const it=S.cur;if(!it)return;
   $('#oname').value=it.outName;outs()}
 
 /* ---------- preview ---------- */
-let busy=false,dirty=false,prevURL=null;
+let busy=false,dirty=false,prevURL=null,liveTimer=null;
 function schedule(){dirty=true;if(!busy)pump()}
 async function pump(){
   const it=S.cur;if(!it||it.info.kind==='audio'){updInfo();return}
@@ -1220,7 +1220,23 @@ async function pump(){
     it.frames=+r.headers.get('X-Frames');it.bytes=+r.headers.get('X-Bytes');it.ew=+r.headers.get('X-Width');it.eh=+r.headers.get('X-Height');
     const url=URL.createObjectURL(await r.blob());$('#prev').src=url;$('#prevDev').src=url;if(prevURL)URL.revokeObjectURL(prevURL);prevURL=url;
     layout();updInfo()}catch(e){$('#info').textContent=e.message}
-  busy=false;if(dirty)pump()}
+  busy=false;if(dirty)pump()
+  if(S.connected)sendLive()
+}
+async function sendLive(){
+  const it=S.cur;if(!it||!S.connected)return;
+  clearTimeout(liveTimer);
+  liveTimer=setTimeout(async()=>{
+    liveTimer=null;
+    try{
+      const r=await fetch('/api/render',{method:'POST',headers:H,body:JSON.stringify({id:it.id,params:it.p,frame:it.frame,t:it.t,live:1})});
+      if(!r.ok)return;
+      const ab=await r.arrayBuffer();
+      const b64=btoa(String.fromCharCode(...new Uint8Array(ab)));
+      await api('/api/live',{frame:b64});
+    }catch(e){}
+  },150);
+}
 function layout(){const it=S.cur;if(!it||!it.ew)return;const k=+$('#view').value;
   const st=$('#stage');st.style.width=it.ew*k+'px';st.style.height=it.eh*k+'px';
   const o=it.p.orient,pd=$('#prevDev');pd.style.transform=o==='cw'?'rotate(90deg)':o==='ccw'?'rotate(-90deg)':'none'}
