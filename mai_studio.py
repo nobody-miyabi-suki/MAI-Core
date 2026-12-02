@@ -820,9 +820,7 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path == "/":
                 if not self._allowed(True):
                     return self._err(403, "forbidden")
-                with open(os.path.join(os.path.dirname(__file__), "studio.html"), "r", encoding="utf-8") as f:
-                    html = f.read()
-                return self._send(200, html.replace("__STUDIO_TOKEN__", STUDIO_TOKEN), "text/html; charset=utf-8")
+                return self._send(200, PAGE.replace("__STUDIO_TOKEN__", STUDIO_TOKEN), "text/html; charset=utf-8")
             if not self._allowed(False):
                 return self._err(403, "forbidden (reload the page)")
 
