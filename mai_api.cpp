@@ -10,6 +10,9 @@
 #endif
 #include <SD.h>
 #include <WiFi.h>
+#if MAI_OTA_ENABLE
+#include <Update.h>
+#endif
 
 MaiAPI api;
 
@@ -188,6 +191,14 @@ static bool ledOn = false;
 static const bool ledOn = false;
 #endif
 
+#if MAI_OTA_ENABLE
+static bool otaActive = false;
+#endif
+#if MAI_LIVE_ENABLE
+static uint8_t liveBuf[40960];
+static size_t livePos = 0;
+#endif
+
 
 // =====================================================
 // STATUS
@@ -205,7 +216,11 @@ static String buildStatus()
 
     j += "{\"ok\":true,\"name\":\"" MAI_NAME "\",\"version\":\"" MAI_VERSION "\"";
     j += ",\"uptime\":" + String(systemInfo.uptime());
-    j += ",\"cpu\":" + String(systemInfo.cpuFreq());
+    j += ",\"datetime\":\"";
+    j += systemInfo.getDateTime();
+    j += "\",\"ntp\":\"";
+    j += systemInfo.ntpReady() ? "true" : "false";
+    j += "\"";
     j += ",\"chip\":\"" + jsonEscape(systemInfo.chipModel()) + "\"";
     j += ",\"flashKB\":" + String(systemInfo.flashSize());
 
@@ -782,6 +797,177 @@ static void handleUploadChunk(AsyncWebServerRequest* request, String filename,
 }
 
 
+#if MAI_OTA_ENABLE
+// =====================================================
+// OTA FIRMWARE UPDATE
+// POST /api/ota   multipart upload of a compiled .bin firmware
+// Safety check: the ESP32 image magic (0xE9) is verified before writing.
+// =====================================================
+
+static void handleOTAUpload(AsyncWebServerRequest* request, String filename,
+                            size_t index, uint8_t* data, size_t len, bool final)
+{
+    if (!index) {
+        REQUIRE_AUTH(request);
+        if (!endsWithNoCase(filename, ".bin")) {
+            sendError(request, 400, "OTA file must be a .bin firmware image");
+            return;
+        }
+        if (len > 0 && data[0] != 0xE9) {
+            sendError(request, 422, "not a valid ESP32 firmware image (bad magic byte)");
+            return;
+        }
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+            sendError(request, 500, "cannot start OTA (flash may be locked)");
+            return;
+        }
+        otaActive = true;
+        Serial.printf("OTA: start %s\r\n", filename.c_str());
+    }
+
+    if (!otaActive) return;
+
+    if (len > 0) {
+        size_t written = Update.write(data, len);
+        if (written != len) {
+            Serial.printf("OTA: write failed at %u\r\n", (unsigned)index);
+            otaActive = false;
+            Update.abort();
+            sendError(request, 500, "OTA write failed");
+            return;
+        }
+    }
+
+    if (final) {
+        if (!Update.end(true)) {
+            otaActive = false;
+            sendError(request, 500, "OTA finalize failed");
+            return;
+        }
+        otaActive = false;
+        Serial.println("OTA: done, scheduling restart");
+        String jsonResp = "{";
+        jsonResp += String('"') + "ok" + String('"') + ":true,";
+        jsonResp += String('"') + "status" + String('"') + ":" + String('"') + "success" + String('"') + ",";
+        jsonResp += String('"') + "restart" + String('"') + ":true";
+        jsonResp += "}";
+        AsyncWebServerResponse* res = request->beginResponse(200, "application/json", jsonResp);
+        res->addHeader("Cache-Control", "no-store");
+        request->send(res);
+        rotaryMenu.requestRestart();
+    }
+}
+#endif
+
+#if MAI_LIVE_ENABLE
+// =====================================================
+// LIVE MODE
+// POST /api/live   raw 128x160 RGB565 frame (40960 bytes)
+// Drawn to the screen immediately, not saved to SD.
+// =====================================================
+
+static void handleLiveUpload(AsyncWebServerRequest* request, String filename,
+                             size_t index, uint8_t* data, size_t len, bool final)
+{
+    REQUIRE_AUTH(request);
+
+    if (!index) livePos = 0;
+
+    if (len > 0) {
+        size_t space = sizeof(liveBuf) - livePos;
+        size_t copy = len < space ? len : space;
+        memcpy(liveBuf + livePos, data, copy);
+        livePos += copy;
+    }
+
+    if (final) {
+        if (livePos >= 40960) {
+            bool ok = media.showLiveFrame(liveBuf, livePos);
+            livePos = 0;
+            if (ok) {
+                String jsonResp = "{";
+                jsonResp += String('"') + "ok" + String('"') + ":true,";
+                jsonResp += String('"') + "status" + String('"') + ":" + String('"') + "framedrawn" + String('"');
+                jsonResp += "}";
+                AsyncWebServerResponse* res = request->beginResponse(200, "application/json", jsonResp);
+                res->addHeader("Cache-Control", "no-store");
+                request->send(res);
+            } else {
+                sendError(request, 500, "could not draw live frame");
+            }
+        } else {
+            size_t got = livePos;
+            livePos = 0;
+            sendError(request, 400, ("incomplete frame (need 40960 bytes, got " + String(got) + ")").c_str());
+        }
+    }
+}
+#endif
+
+// =====================================================
+// THUMBNAIL
+// GET /api/thumb?path=/media/images/foo.bin&w=32&h=40
+// Downscaled RGB565 thumbnail of an image (first frame for GIFs).
+// =====================================================
+
+static void handleThumb(AsyncWebServerRequest* request)
+{
+    String path = param(request, "path");
+    int w = param(request, "w", "32").toInt();
+    int h = param(request, "h", "40").toInt();
+    if (w < 8 || w > 128) w = 32;
+    if (h < 8 || h > 160) h = 40;
+
+    if (!safePath(path) || !isShowable(path)) {
+        sendError(request, 400, "invalid image path");
+        return;
+    }
+    if (!SD.exists(path)) {
+        sendError(request, 404, "file not found");
+        return;
+    }
+
+    File file = SD.open(path, FILE_READ);
+    if (!file) {
+        sendError(request, 500, "cannot open file");
+        return;
+    }
+
+    size_t fileSize = file.size();
+    bool isGif = (fileSize % 40960 == 0 && fileSize >= 40960);
+    uint32_t frameSize = isGif ? 40960 : fileSize;
+    int srcW = 128, srcH = 160;
+
+    uint8_t* frame = (uint8_t*)malloc(frameSize);
+    if (!frame) { file.close(); sendError(request, 500, "oom"); return; }
+
+    size_t got = file.read(frame, frameSize);
+    file.close();
+
+    if (got != frameSize) { free(frame); sendError(request, 500, "read failed"); return; }
+
+    size_t outSize = w * h * 2;
+    uint8_t* out = (uint8_t*)malloc(outSize);
+    if (!out) { free(frame); sendError(request, 500, "oom"); return; }
+
+    for (int y = 0; y < h; y++) {
+        int sy = (y * srcH) / h;
+        for (int x = 0; x < w; x++) {
+            int sx = (x * srcW) / w;
+            uint16_t px = ((uint16_t*)frame)[sy * srcW + sx];
+            out[(y * w + x) * 2] = px & 0xFF;
+            out[(y * w + x) * 2 + 1] = px >> 8;
+        }
+    }
+
+    free(frame);
+
+    AsyncWebServerResponse* res = request->beginResponse(200, "image/rgb565", (const uint8_t*)out, outSize);
+    res->addHeader("Cache-Control", "max-age=3600");
+    request->send(res);
+    free(out);
+}
+
 // =====================================================
 // STATIC FILES (the dashboard lives on the SD card root)
 // =====================================================
@@ -857,6 +1043,7 @@ void MaiAPI::begin()
 
     // ---- status / info ----
     server.on("/api/status",  HTTP_GET, handleStatus);
+    server.on("/api/thumb",   HTTP_GET, handleThumb);
     server.on("/api/system",  HTTP_GET, handleSystem);
     server.on("/api/network", HTTP_GET, handleNetwork);
     server.on("/api/storage", HTTP_GET, handleStorage);
@@ -892,6 +1079,19 @@ void MaiAPI::begin()
         [](AsyncWebServerRequest* request) {},      // answers are sent from the chunk handler
         handleUploadChunk
     );
+
+#if MAI_OTA_ENABLE
+    server.on("/api/ota", HTTP_POST,
+        [](AsyncWebServerRequest* request) {},
+        handleOTAUpload
+    );
+#endif
+#if MAI_LIVE_ENABLE
+    server.on("/api/live", HTTP_POST,
+        [](AsyncWebServerRequest* request) {},
+        handleLiveUpload
+    );
+#endif
 
     // ---- static files (catch-all) ----
     server.onNotFound([this](AsyncWebServerRequest* request) {

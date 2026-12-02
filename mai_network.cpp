@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include "config.h"
+#include "system.h"
 
 MaiNetwork network;
 
@@ -106,6 +107,8 @@ void MaiNetwork::begin()
         Serial.println(" dBm");
 
         startMDNS();
+
+        systemInfo.ntpBegin();
     }
     else
     {

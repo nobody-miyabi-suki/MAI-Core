@@ -121,19 +121,35 @@ static volatile int64_t encLastUs = 0;
 
 static portMUX_TYPE encMux = portMUX_INITIALIZER_UNLOCKED;
 
+static volatile uint8_t encLastState = 0;
+
 static void IRAM_ATTR encoderISR()
 {
-    // act on the rising edge of CLK only
-    if (!gpio_get_level((gpio_num_t)ROTARY_CLK)) return;
+    uint8_t clk = gpio_get_level((gpio_num_t)ROTARY_CLK);
+    uint8_t dt  = gpio_get_level((gpio_num_t)ROTARY_DT);
+    uint8_t state = (clk << 1) | dt;
 
-    // ignore contact bounce right after a step
+    // debounce
     int64_t now = esp_timer_get_time();
     if (now - encLastUs < ROTARY_DEBOUNCE_US) return;
     encLastUs = now;
 
-    // DT low at the rising edge = clockwise
-    if (gpio_get_level((gpio_num_t)ROTARY_DT)) encSteps = encSteps - 1;
-    else                                       encSteps = encSteps + 1;
+    // Quadrature state machine: every valid transition = one detent step
+    // CW / forward:  00->10, 10->11, 11->01, 01->00
+    // CCW / back:    00->01, 01->11, 11->10, 10->00
+    if ((encLastState == 0 && state == 2) ||
+        (encLastState == 2 && state == 3) ||
+        (encLastState == 3 && state == 1) ||
+        (encLastState == 1 && state == 0)) {
+        encSteps++;   // forward
+    } else if ((encLastState == 0 && state == 1) ||
+               (encLastState == 1 && state == 3) ||
+               (encLastState == 3 && state == 2) ||
+               (encLastState == 2 && state == 0)) {
+        encSteps--;   // back
+    }
+
+    encLastState = state;
 }
 
 // =====================================================
@@ -307,6 +323,7 @@ void RotaryMenu::begin()
 
     encSteps = 0;
     encLastUs = 0;
+    encLastState = (gpio_get_level((gpio_num_t)ROTARY_CLK) << 1) | gpio_get_level((gpio_num_t)ROTARY_DT);
     attachInterrupt(digitalPinToInterrupt(ROTARY_CLK), encoderISR, CHANGE);
 
     buildMainItems();
@@ -1025,21 +1042,43 @@ void RotaryMenu::drawClock()
         miniHeart(22, 50, UI_PINK);
         miniHeart(106, 50, UI_PINK);
         sparkle(64, 48, UI_HOT);
-        display.drawText("UPTIME", 46, 94, 1, UI_HOT);
-        miniHeart(44, 112, UI_SOFT);
-        miniHeart(64, 112, UI_PINK);
-        miniHeart(84, 112, UI_SOFT);
         drawFooter("CLICK = BACK");
         clockFrameDrawn = true;
     }
 
-    unsigned long totalSec = now / 1000;
-    unsigned int h = totalSec / 3600, m = (totalSec % 3600) / 60, s = totalSec % 60;
-    char buf[16];
-    snprintf(buf, sizeof(buf), "%02u:%02u:%02u", h, m, s);
+    // Real time + date from NTP when Wi-Fi is up, otherwise uptime
+    if (systemInfo.ntpReady()) {
+        String dt = systemInfo.getDateTime();   // "Wed 14:30  2026-12-02"
+        String tm = systemInfo.getTimeString(); // "14:30"
 
-    display.fillRect(10, 62, 108, 24, UI_CARD);
-    display.drawText(buf, 16, 66, 2, UI_TEXT);
+        display.fillRect(10, 50, 108, 26, UI_CARD);
+        display.drawText(tm.c_str(), 22, 54, 2, UI_TEXT);
+
+        int w = (int)dt.length() * 6;
+        display.drawText(dt.c_str(), (128 - w) / 2, 84, 1, UI_HOT);
+
+        // Weather + temperature if available
+        int temp = systemInfo.getTemperature();
+        String desc = systemInfo.getWeatherDesc();
+        if (temp > -1000 && desc.length()) {
+            char wbuf[32];
+            snprintf(wbuf, sizeof(wbuf), "%s %d.%dC", desc.c_str(), temp / 10, temp % 10);
+            int ww = (int)strlen(wbuf) * 6;
+            display.fillRect(10, 100, 108, 14, UI_CARD);
+            display.drawText(wbuf, (128 - ww) / 2, 102, 1, UI_HOT);
+        }
+    } else {
+        unsigned long totalSec = now / 1000;
+        unsigned int h = totalSec / 3600, m = (totalSec % 3600) / 60, s = totalSec % 60;
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%02u:%02u:%02u", h, m, s);
+
+        display.fillRect(10, 62, 108, 24, UI_CARD);
+        display.drawText(buf, 16, 66, 2, UI_TEXT);
+
+        int w = (int)strlen("NO NTP") * 6;
+        display.drawText("NO NTP", (128 - w) / 2, 94, 1, UI_HOT);
+    }
 }
 
 // =====================================================

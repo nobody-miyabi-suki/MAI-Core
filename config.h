@@ -18,6 +18,15 @@
 // no audio code is compiled and GPIO25 is not touched.
 #define MAI_ENABLE_AUDIO 0
 
+// Live mode: the Studio can push raw RGB565 frames to the screen
+// without saving them (drag / zoom / rotate preview on the real display).
+#define MAI_LIVE_ENABLE 1
+
+// OTA FIRMWARE UPDATE
+// 1 = allow uploading a compiled .bin firmware from the dashboard.
+// Safety check: the ESP32 image magic (0xE9) is verified before writing.
+#define MAI_OTA_ENABLE 1
+
 // Screen theme: 0 = dark purple, 1 = light pink
 #define MAI_THEME 0
 
@@ -107,6 +116,22 @@
 // Picture shown at boot (ignored if the file does not exist)
 #define BOOT_IMAGE "/media/images/miyabi.bin"
 
+
+// =====================
+// =====================
+// NTP CLOCK + WEATHER
+// =====================
+// Set to 1 to show real time/date on the CLOCK screen when Wi-Fi is up.
+#define MAI_NTP_ENABLE 1
+
+// Timezone string (POSIX TZ format). Example: "CET-1CEST,M3.5.0,M10.5.0/3"
+// For UTC+3:30 (Iran) use: "IRST-3:30"
+#define MAI_TIMEZONE "UTC0"
+
+// Open-Meteo weather (free, no API key). Set latitude/longitude for your city.
+// Leave lat=0 to skip weather on the clock screen.
+#define MAI_WEATHER_LAT 35.6892
+#define MAI_WEATHER_LON 51.3890
 
 // =====================
 // SECRETS (Wi-Fi, hotspot, API token) live in secrets.h, which is not

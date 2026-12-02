@@ -122,6 +122,7 @@ input[type=range]{accent-color:var(--accent); width:55%}
 }
 .file:hover{border-color:rgba(139,92,246,.6)}
 .f-ico{width:36px; height:36px; display:grid; place-items:center; border-radius:10px; background:rgba(139,92,246,.18); flex:none}
+.f-thumb{width:32px; height:40px; image-rendering:pixelated; border:1px solid var(--line); border-radius:6px; background:#000; flex:none}
 .f-main{flex:1; min-width:0}
 .f-name{font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .f-sub{color:var(--dim); font-size:.82rem}

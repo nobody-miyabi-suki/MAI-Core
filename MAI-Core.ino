@@ -120,10 +120,9 @@ void setup()
     rotaryMenu.begin();
 
 
-    // =========================
+    // ========================
     // WEB API
-    // =========================
-
+    // ========================
     api.begin();
 
 
@@ -146,6 +145,9 @@ void loop()
 
     // Wi-Fi reconnect + mDNS
     network.update();
+
+    // NTP clock + weather refresh
+    systemInfo.ntpUpdate();
 
     // Rotary فقط منو را کنترل می‌کند
     rotaryMenu.update();

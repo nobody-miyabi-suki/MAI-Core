@@ -27,6 +27,11 @@ public:
     const char* currentPath();
     bool currentIsGif();
 
+    // -------------------------------------------------
+    // LIVE MODE (draw a raw RGB565 frame without saving)
+    // -------------------------------------------------
+    bool showLiveFrame(const uint8_t* data, size_t len);
+
 private:
 
     File mediaFile;
@@ -41,6 +46,8 @@ private:
 
     unsigned long lastFrameTime;
     unsigned long frameDelay;
+    // per-file GIF speed override (ms per frame, 0 = use GIF_FRAME_DELAY)
+    uint32_t gifFrameMs;
 
     // speed statistics (printed to the serial monitor every 60 frames)
     uint32_t      statFrames;

@@ -29,6 +29,38 @@ function fmtUptime(sec) {
   return `${s}s`;
 }
 
+/* thumb cache: path -> canvas */
+const thumbCache = {};
+
+function loadThumb(f) {
+  if (f.type !== 'image' && f.type !== 'gif') return null;
+  if (thumbCache[f.path]) return thumbCache[f.path];
+  const c = document.createElement('canvas');
+  c.width = 32; c.height = 40;
+  c.style.width = '32px'; c.style.height = '40px';
+  c.className = 'f-thumb';
+  fetch('/api/thumb?path=' + enc(f.path) + '&w=32&h=40', { cache: 'no-store' })
+    .then(r => r.ok ? r.arrayBuffer() : null)
+    .then(ab => {
+      if (!ab) return;
+      const bytes = new Uint8Array(ab);
+      const ctx = c.getContext('2d');
+      const img = ctx.createImageData(32, 40);
+      for (let i = 0; i < 32 * 40; i++) {
+        const v = bytes[2 * i] | (bytes[2 * i + 1] << 8);
+        const r = (v >> 11) & 31, g = (v >> 5) & 63, b = v & 31;
+        img.data[4 * i]     = (r << 3) | (r >> 2);
+        img.data[4 * i + 1] = (g << 2) | (g >> 4);
+        img.data[4 * i + 2] = (b << 3) | (b >> 2);
+        img.data[4 * i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+    })
+    .catch(() => {});
+  thumbCache[f.path] = c;
+  return c;
+}
+
 /* a ready-made .bin: 'image' (40960 / 40964 bytes), 'gif' (multiple of 40960) or null */
 function routeBin(size) {
   if (size === 40960 || size === 40964) return 'image';
@@ -311,8 +343,12 @@ function renderFiles() {
     actions.append(h('button', { class: 'btn sm', text: 'Rename', onclick: () => renameFile(f) }));
     actions.append(h('button', { class: 'btn sm danger', text: 'Delete', onclick: () => deleteFile(f) }));
 
+    const ico = (f.type === 'image' || f.type === 'gif')
+      ? loadThumb(f)
+      : h('div', { class: 'f-ico', text: ICONS[f.type] || ICONS.other });
+
     list.append(h('li', { class: 'file' },
-      h('div', { class: 'f-ico', text: ICONS[f.type] || ICONS.other }),
+      ico,
       h('div', { class: 'f-main' },
         h('div', { class: 'f-name', text: f.name, title: f.name }),
         h('div', { class: 'f-sub', text: fileInfo(f) })),
@@ -675,6 +711,23 @@ function bind() {
       await refreshStatus();
       if (state.online || tries > 30) { clearInterval(wait); if (state.online) toast('Back online', 'ok'); }
     }, 2000);
+  });
+  $('#dOta').addEventListener('click', () => $('#dOtaFile').click());
+  $('#dOtaFile').addEventListener('change', async () => {
+    const f = $('#dOtaFile').files[0]; if (!f) return;
+    if (!f.name.toLowerCase().endsWith('.bin')) { toast('Select a .bin firmware file', 'err'); return; }
+    if (!confirm('Flash ' + f.name + ' to the device? A bad flash can brick it until USB reflash.')) return;
+    try {
+      const msg = $('#dOtaMsg'); msg.textContent = 'Uploading...';
+      const fd = new FormData(); fd.append('file', f);
+      const r = await fetch('/dev/api/ota', { method: 'POST', headers: { 'X-Studio': TOKEN }, body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.ok === false) throw new Error(d.error || ('HTTP ' + r.status));
+      msg.textContent = 'Flashed OK - device restarting';
+      toast('OTA uploaded, device rebooting', 'ok');
+      setTimeout(devRefresh, 3000);
+    } catch (e) { $('#dOtaMsg').textContent = ''; toast(e.message, 'err') };
+    $('#dOtaFile').value = '';
   });
   $('#btnToken').addEventListener('click', async () => { if (await askToken()) refreshStatus(); });
 

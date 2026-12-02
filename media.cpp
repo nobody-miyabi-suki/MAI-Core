@@ -68,6 +68,7 @@ Media::Media()
 
     lastFrameTime = 0;
     frameDelay = GIF_FRAME_DELAY;
+    gifFrameMs = 0;
 
     statFrames = 0;
     statReadUs = 0;
@@ -658,6 +659,40 @@ bool Media::playGIFImpl(const char* path)
 
     frameDelay =
         GIF_FRAME_DELAY;
+    gifFrameMs =
+        0;
+
+    // ---- per-file GIF speed from sidecar .meta file ----
+    String metaPath =
+        String(path) + ".meta";
+    File metaFile =
+        SD.open(metaPath, FILE_READ);
+    if (metaFile) {
+        String meta =
+            metaFile.readString();
+        metaFile.close();
+        meta.trim();
+        int eq =
+            meta.indexOf("frameMs=");
+        if (eq >= 0) {
+            String val =
+                meta.substring(eq + 8);
+            val.trim();
+            int comma =
+                val.indexOf(',');
+            if (comma >= 0) val =
+                val.substring(0, comma);
+            uint32_t ms =
+                (uint32_t)val.toInt();
+            if (ms > 0 && ms <= 5000) {
+                gifFrameMs =
+                    ms;
+                frameDelay =
+                    ms;
+                Serial.printf("GIF per-file speed: %u ms/frame\r\n", ms);
+            }
+        }
+    }
 
     lastFrameTime =
         0;
@@ -784,6 +819,49 @@ void Media::drawFrame(File &file)
 }
 
 // =====================================================
+// SHOW LIVE FRAME
+//
+// Draws a raw 128x160 RGB565 frame to the screen immediately,
+// without saving anything to the SD card. Used by the Studio's
+// live mode (drag / zoom / rotate preview on the real display).
+// =====================================================
+
+bool Media::showLiveFrame(const uint8_t* data, size_t len)
+{
+    if (!data || len < IMAGE_SIZE)
+    {        return false;    }
+
+    closeFile();
+
+    Serial.println();
+    Serial.println("====================");
+    Serial.println("MEDIA LIVE FRAME");
+    Serial.println("====================");
+
+    display.setRotation(0);
+    display.fill(ST77XX_BLACK);
+
+    for (int y = 0; y < IMAGE_H; y += CHUNK_LINES)
+    {
+        int lines =
+            (IMAGE_H - y < CHUNK_LINES) ? (IMAGE_H - y) : CHUNK_LINES;
+        size_t want =
+            (size_t)lines * IMAGE_W * 2;
+        uint16_t* linePtr =
+            (uint16_t*)(data + (size_t)y * IMAGE_W * 2);
+        display.pushImage(0, y, IMAGE_W, lines, linePtr);
+    }
+
+    strncpy(currentFile, "<live>", sizeof(currentFile) - 1);
+    currentFile[sizeof(currentFile) - 1] = '\0';
+    currentGif = false;
+    playing = false;
+
+    Serial.println("LIVE FRAME DRAWN");
+    return true;
+}
+
+// =====================================================
 // UPDATE
 // =====================================================
 
@@ -802,10 +880,12 @@ void Media::update()
     unsigned long now =
         millis();
 
+    unsigned long delay =
+        gifFrameMs ? gifFrameMs : frameDelay;
     if (
         now -
         lastFrameTime <
-        frameDelay
+        delay
     )
     {
         return;
